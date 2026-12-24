@@ -101,8 +101,10 @@ function randomSuffix(): string {
 function normalizeMode(rawMode?: string): GovernanceExecutionMode {
   const mode = (rawMode ?? '').toLowerCase().trim();
   if (mode === GOVERNANCE_EXECUTION_MODE.ENFORCE) return GOVERNANCE_EXECUTION_MODE.ENFORCE;
-  if (mode === GOVERNANCE_EXECUTION_MODE.OBSERVE) return GOVERNANCE_EXECUTION_MODE.OBSERVE;
-  return GOVERNANCE_EXECUTION_MODE.OFF;
+  if (mode === GOVERNANCE_EXECUTION_MODE.OFF) return GOVERNANCE_EXECUTION_MODE.OFF;
+  // Default to 'observe' so violations are recorded even when GOVERNANCE_EXECUTION_MODE is unset.
+  // Set GOVERNANCE_EXECUTION_MODE=enforce in production to block non-compliant sends.
+  return GOVERNANCE_EXECUTION_MODE.OBSERVE;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

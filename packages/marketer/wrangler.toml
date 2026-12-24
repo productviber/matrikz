@@ -86,6 +86,11 @@ GOVERNANCE_EXECUTION_MODE = "observe"
 [env.development]
 name = "visibility-marketing-dev"
 
+# No cron: this env shares the production D1/KV, so an inherited cron would
+# process (and send) the production email queue a second time.
+[env.development.triggers]
+crons = []
+
 [env.development.vars]
 ENVIRONMENT = "development"
 FROM_EMAIL = "product@clodo.dev"
@@ -125,6 +130,11 @@ service = "message-manufacturer-platform"
 # ─── Staging Environment ────────────────────────────────────────────────────
 [env.staging]
 name = "visibility-marketing-staging"
+
+# No cron: this env shares the production D1/KV, so an inherited cron would
+# process (and send) the production email queue a second time.
+[env.staging.triggers]
+crons = []
 
 [env.staging.vars]
 ENVIRONMENT = "staging"

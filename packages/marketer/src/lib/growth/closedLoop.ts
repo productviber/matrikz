@@ -120,7 +120,28 @@ export function validateDispatchIngressPayload(payload: unknown): { ok: true; va
 
 export async function saveDispatchCorrelation(env: Env, record: DispatchCorrelationRecord): Promise<void> {
   const key = `${KV_PREFIX.OUTCOME_DISPATCH_MAP}${record.correlationId}`;
+  // KV for hot-path lookups (30-day TTL)
   await env.KV_MARKETING.put(key, JSON.stringify(record), { expirationTtl: TTL.DAYS_30 });
+  // D1 for permanent audit trail and historical attribution queries
+  await env.DB.prepare(
+    `INSERT INTO dispatch_correlations
+       (correlation_id, tenant_id, subject_id, action_type, campaign_id, step_id, channel, contact_id, created_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+     ON CONFLICT(correlation_id) DO NOTHING`,
+  )
+    .bind(
+      record.correlationId,
+      record.tenantId,
+      record.subjectId,
+      record.actionType,
+      record.campaignId,
+      record.stepId,
+      record.channel,
+      record.contactId,
+      record.createdAt,
+    )
+    .run()
+    .catch(() => {}); // non-fatal: KV write already succeeded
 }
 
 export async function getDispatchCorrelation(env: Env, correlationId: string): Promise<DispatchCorrelationRecord | null> {
