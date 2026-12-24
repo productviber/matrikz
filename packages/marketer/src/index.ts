@@ -179,7 +179,7 @@ import {
   handleGovernanceModeOverride,
   handleGovernanceExecutionSlo,
 } from './routes/admin';
-import { handleGdprExport, handleGdprDelete, handleUnsubscribe } from './routes/gdpr';
+import { handleGdprExport, handleGdprDelete, handleUnsubscribe, handleUnsubscribePage } from './routes/gdpr';
 import { handleBrevoWebhook, handleBrevoInbound } from './routes/webhooks';
 import { handleSkripOutcomeWebhook } from './routes/webhooks-skrip';
 import { handleFcmDirectWebhook, handleMetaWhatsappDirectWebhook } from './routes/webhooks-direct';
@@ -444,6 +444,12 @@ export default {
         const rl = await checkRateLimit(env, `unsub:${ip}`, RATE_LIMIT.UNSUB_MAX, RATE_LIMIT.UNSUB_WINDOW_SECS);
         if (!rl.allowed) return tooManyRequests(MESSAGES.errors.rateLimitExceeded);
         return handleUnsubscribe(request, env);
+      }
+
+      // Linked from every email. Not rate-limited: mail providers send one-click
+      // requests for many recipients from shared IPs.
+      if ((method === 'GET' || method === 'POST') && path === '/unsubscribe') {
+        return handleUnsubscribePage(request, env);
       }
 
       // ── Agentic Growth Controller Routes ──

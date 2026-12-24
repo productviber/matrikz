@@ -20,6 +20,8 @@ import {
 import { query, queryOne, execute, now } from './db';
 import { runWithConcurrency } from './concurrency';
 import { isUnsubscribed } from '../routes/gdpr';
+import { isSuppressed } from './suppression';
+import { loadDailyDeliverability } from './deliverability';
 import { executeSecondaryChannels } from './channel-orchestrator';
 import { getSubjectAllActiveChannels } from './growth/context';
 import {
@@ -458,21 +460,18 @@ export async function processDueEmails(
     const yesterday = new Date(nowDate);
     yesterday.setUTCDate(yesterday.getUTCDate() - 1);
     const yesterdayKey = yesterday.toISOString().slice(0, 10);
-    const metricsJson = await env.KV_MARKETING.get(`${KV_PREFIX.OUTBOUND_DELIVERABILITY}${yesterdayKey}`);
-    if (metricsJson) {
-      const m = JSON.parse(metricsJson) as Record<string, number>;
-      const totalSent = (m.delivered ?? 0) + (m.bounced ?? 0);
-      if (totalSent >= 10) {
-        const bounceRate = (m.bounced ?? 0) / totalSent;
-        const complaintRate = (m.complained ?? 0) / totalSent;
-        if (bounceRate > COMPLIANCE.MAX_BOUNCE_RATE) {
-          console.error(`[Email] AUTO-PAUSE: bounce rate ${(bounceRate * 100).toFixed(1)}% exceeds ${COMPLIANCE.MAX_BOUNCE_RATE * 100}% threshold`);
-          coldAutoPaused = true;
-        }
-        if (complaintRate > COMPLIANCE.MAX_COMPLAINT_RATE) {
-          console.error(`[Email] AUTO-PAUSE: complaint rate ${(complaintRate * 100).toFixed(2)}% exceeds ${COMPLIANCE.MAX_COMPLAINT_RATE * 100}% threshold`);
-          coldAutoPaused = true;
-        }
+    const m = await loadDailyDeliverability(env, yesterdayKey);
+    const totalSent = m.delivered + m.bounced;
+    if (totalSent >= 10) {
+      const bounceRate = m.bounced / totalSent;
+      const complaintRate = m.complained / totalSent;
+      if (bounceRate > COMPLIANCE.MAX_BOUNCE_RATE) {
+        console.error(`[Email] AUTO-PAUSE: bounce rate ${(bounceRate * 100).toFixed(1)}% exceeds ${COMPLIANCE.MAX_BOUNCE_RATE * 100}% threshold`);
+        coldAutoPaused = true;
+      }
+      if (complaintRate > COMPLIANCE.MAX_COMPLAINT_RATE) {
+        console.error(`[Email] AUTO-PAUSE: complaint rate ${(complaintRate * 100).toFixed(2)}% exceeds ${COMPLIANCE.MAX_COMPLAINT_RATE * 100}% threshold`);
+        coldAutoPaused = true;
       }
     }
   }
@@ -491,6 +490,15 @@ export async function processDueEmails(
     isColdOutreach: boolean,
   ): Promise<boolean> => {
     try {
+      if (await isUnsubscribed(env, send.contact_email) || await isSuppressed(env.DB, send.contact_email)) {
+        await execute(
+          env.DB,
+          `UPDATE email_sends SET status = '${EMAIL_STATUS.CANCELLED}', error = 'suppressed' WHERE id = ?`,
+          [send.id],
+        );
+        return false;
+      }
+
       const contextJson = await env.KV_MARKETING.get(`${KV_PREFIX.EMAIL_CONTEXT}${send.contact_email}:${send.sequence_id}`);
       let baseContext = contextJson ? JSON.parse(contextJson) as Record<string, unknown> : {};
 

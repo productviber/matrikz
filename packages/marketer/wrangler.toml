@@ -2,6 +2,14 @@ name = "visibility-marketing"
 main = "dist/index.js"
 compatibility_date = "2024-09-23"
 
+# Emails link to https://visibility.clodo.dev/unsubscribe. visibility-analytics
+# owns visibility.clodo.dev/*, so claim only that path. workers_dev must stay on
+# explicitly: declaring routes turns it off, and webhooks use that hostname.
+workers_dev = true
+routes = [
+  { pattern = "visibility.clodo.dev/unsubscribe*", zone_name = "clodo.dev" }
+]
+
 # ─── D1 Database (marketing-specific) ────────────────────────────────────────
 [[d1_databases]]
 binding = "DB"
@@ -85,6 +93,7 @@ GOVERNANCE_EXECUTION_MODE = "observe"
 # ─── Dev Environment ────────────────────────────────────────────────────────
 [env.development]
 name = "visibility-marketing-dev"
+routes = [] # production only
 
 # No cron: this env shares the production D1/KV, so an inherited cron would
 # process (and send) the production email queue a second time.
@@ -130,6 +139,7 @@ service = "message-manufacturer-platform"
 # ─── Staging Environment ────────────────────────────────────────────────────
 [env.staging]
 name = "visibility-marketing-staging"
+routes = [] # production only
 
 # No cron: this env shares the production D1/KV, so an inherited cron would
 # process (and send) the production email queue a second time.
