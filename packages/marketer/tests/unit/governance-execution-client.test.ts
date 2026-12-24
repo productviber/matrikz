@@ -81,9 +81,34 @@ function makeErrorFetcher(status: number) {
 // ─── Tests ────────────────────────────────────────────────────────────────
 
 describe('evaluateGovernanceExecution', () => {
-  describe('mode: off (default)', () => {
+  describe('mode: unset (defaults to observe)', () => {
+    it('observes instead of bypassing', async () => {
+      const env = createMockEnv(); // no GOVERNANCE_EXECUTION_MODE set → observe
+      const decision = await evaluateGovernanceExecution(env, {
+        actionType: 'send_via_skrip',
+        actorTenantId: 'tenant_a',
+      });
+
+      expect(decision.governanceMode).toBe('observe');
+      expect(decision.allowed).toBe(true);
+      expect(decision.enforcementOutcome).toBe('observed');
+    });
+
+    it('records a violation without blocking when the service denies', async () => {
+      const env = createMockEnv({ GOVERNANCE: makeDeniedFetcher() });
+      const decision = await evaluateGovernanceExecution(env, {
+        actionType: 'send_via_skrip',
+        actorTenantId: 'tenant_a',
+      });
+
+      expect(decision.allowed).toBe(true);
+      expect(decision.violation).toBe(true);
+    });
+  });
+
+  describe('mode: off', () => {
     it('bypasses without calling governance service', async () => {
-      const env = createMockEnv(); // no GOVERNANCE_EXECUTION_MODE set → off
+      const env = createMockEnv({ GOVERNANCE_EXECUTION_MODE: 'off' });
       const decision = await evaluateGovernanceExecution(env, {
         actionType: 'send_via_skrip',
         actorTenantId: 'tenant_a',
@@ -96,7 +121,7 @@ describe('evaluateGovernanceExecution', () => {
     });
 
     it('persists bypass decision to D1', async () => {
-      const env = createMockEnv();
+      const env = createMockEnv({ GOVERNANCE_EXECUTION_MODE: 'off' });
       await evaluateGovernanceExecution(env, {
         actionType: 'enroll_sequence',
         actorTenantId: 'tenant_a',
@@ -307,8 +332,13 @@ describe('evaluateGovernanceExecution', () => {
 });
 
 describe('resolveGovernanceExecutionMode', () => {
-  it('returns off by default', async () => {
+  it('returns observe by default', async () => {
     const env = createMockEnv();
+    expect(await resolveGovernanceExecutionMode(env)).toBe('observe');
+  });
+
+  it('returns off when explicitly set', async () => {
+    const env = createMockEnv({ GOVERNANCE_EXECUTION_MODE: 'off' });
     expect(await resolveGovernanceExecutionMode(env)).toBe('off');
   });
 
@@ -323,8 +353,8 @@ describe('resolveGovernanceExecutionMode', () => {
     expect(await resolveGovernanceExecutionMode(env)).toBe('enforce');
   });
 
-  it('normalizes unknown values to off', async () => {
+  it('normalizes unknown values to observe', async () => {
     const env = createMockEnv({ GOVERNANCE_EXECUTION_MODE: 'banana' });
-    expect(await resolveGovernanceExecutionMode(env)).toBe('off');
+    expect(await resolveGovernanceExecutionMode(env)).toBe('observe');
   });
 });

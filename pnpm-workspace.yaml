@@ -1,2 +1,6 @@
 packages:
   - 'packages/*'
+  # Leftover client for the retired growth-agent. It depends on
+  # @matrikz/growth-agent-contracts, which was removed, so including it here
+  # breaks `pnpm install` for the whole workspace.
+  - '!packages/visibility-marketing'
