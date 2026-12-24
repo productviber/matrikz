@@ -563,7 +563,8 @@ export const BASE_URL = 'https://visibility.clodo.dev';
 
 export const APP_URLS = {
   HOME: BASE_URL,
-  COCKPIT: `${BASE_URL}/cockpit`,
+  /** The customer's own dashboard. `/cockpit` is the public demo, showing our own site. */
+  COCKPIT: `${BASE_URL}/my`,
   AFFILIATE_PORTAL: `${BASE_URL}/affiliate/portal`,
   PRICING: `${BASE_URL}/pricing`,
   PRICING_PROMO: (code: string) => `${BASE_URL}/pricing?promo=${code}`,
