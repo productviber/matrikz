@@ -123,6 +123,13 @@ jobs:
     name: Endpoint Smoke Tests
     runs-on: ubuntu-latest
     needs: [build]
+    # Throwaway values for the local worker only. EMAIL_API_KEY is left unset on
+    # purpose, so the worker logs emails instead of calling the provider.
+    env:
+      ADMIN_TOKEN: ci-admin-token
+      SYSTEM_TOKEN: ci-system-token
+      WEBHOOK_SIGNING_SECRET: ci-webhook-signing-secret
+      AFFILIATE_AUTH_SECRET: ci-affiliate-auth-secret
     steps:
       - uses: actions/checkout@v4
 
@@ -148,22 +155,26 @@ jobs:
         run: pnpm run db:migrate || true
         working-directory: ${{ env.WORKING_DIR }}
 
+      # wrangler dev does not pass shell variables to the worker, only .dev.vars.
+      - name: Write local worker secrets
+        run: |
+          for name in ADMIN_TOKEN SYSTEM_TOKEN WEBHOOK_SIGNING_SECRET AFFILIATE_AUTH_SECRET; do
+            echo "$name=${!name}" >> .dev.vars
+          done
+        working-directory: ${{ env.WORKING_DIR }}
+
       - name: Start dev server
         run: |
           npx wrangler dev --port 8787 --local &
           echo "Waiting for dev server..."
           for i in $(seq 1 30); do
-            if curl -s http://localhost:8787/health > /dev/null 2>&1; then
+            if curl -sf http://localhost:8787/health > /dev/null 2>&1; then
               echo "Server is up!"
               break
             fi
             sleep 2
           done
         working-directory: ${{ env.WORKING_DIR }}
-        env:
-          ADMIN_TOKEN: ci-test-token
-          EMAIL_PROVIDER: brevo
-          EMAIL_API_KEY: test-key
 
       - name: Run endpoint smoke tests
         run: node tests/smoke.mjs
