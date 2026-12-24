@@ -64,8 +64,10 @@ interface BrevoWebhookPayload {
   subject?: string;
   /** Link clicked (for click events) */
   link?: string;
-  /** Tag (campaign identifier) */
+  /** JSON-encoded copy of `tags`, or a bare tag in older payloads */
   tag?: string;
+  /** Tags attached at send time, e.g. ["send:42", "msg:<uuid>"] */
+  tags?: string[];
   /** Additional bounce details */
   ts_event?: number;
 }
@@ -119,35 +121,70 @@ export async function handleBrevoWebhook(
     return signatureCheck;
   }
 
-  let payload: BrevoWebhookPayload;
+  let parsed: unknown;
   try {
-    payload = JSON.parse(rawBody) as BrevoWebhookPayload;
+    parsed = JSON.parse(rawBody);
   } catch {
     return badRequest(MESSAGES.errors.invalidWebhookPayload);
   }
 
+  // Brevo posts one object per event, or an array when `batched` is enabled.
+  if (!Array.isArray(parsed)) {
+    return processBrevoEvent(env, (parsed ?? {}) as BrevoWebhookPayload);
+  }
+
+  let processed = 0;
+  let failed = false;
+  for (const item of parsed) {
+    const res = await processBrevoEvent(env, (item ?? {}) as BrevoWebhookPayload);
+    if (res.ok) processed++;
+    if (res.status >= 500) failed = true;
+  }
+  // A 5xx makes Brevo retry; malformed items are skipped, not retried.
+  return failed
+    ? serverError(MESSAGES.errors.internalError)
+    : ok({ processed, received: parsed.length });
+}
+
+/** Collect tags from both payload shapes: `tags: [...]` and `tag: "[\"...\"]"`. */
+function extractBrevoTags(payload: BrevoWebhookPayload): string[] {
+  if (Array.isArray(payload.tags) && payload.tags.length > 0) {
+    return payload.tags.filter((tag): tag is string => typeof tag === 'string');
+  }
+  if (typeof payload.tag !== 'string') return [];
+  try {
+    const parsed = JSON.parse(payload.tag) as unknown;
+    if (Array.isArray(parsed)) {
+      return parsed.filter((tag): tag is string => typeof tag === 'string');
+    }
+  } catch {
+    // Bare, unencoded tag.
+  }
+  return [payload.tag];
+}
+
+async function processBrevoEvent(env: Env, payload: BrevoWebhookPayload): Promise<Response> {
   const { event, email } = payload;
-  if (!event || !email) {
+  if (!event || typeof email !== 'string' || !email) {
     return badRequest(MESSAGES.errors.missingWebhookFields);
   }
 
   const emailLower = email.trim().toLowerCase();
   const ts = payload.ts_event ?? Math.floor(Date.now() / 1000);
 
-  // Extract our send-id from the Brevo tag ("send:<id>") we attach at send-time.
-  // Brevo surfaces the first tag in `payload.tag`. Other tags (e.g. "tpl:...")
-  // are ignored here.
+  // Recover the ids we attached as tags at send time.
   const correlation: { sendId?: number | null; providerMessageId?: string | null; localMessageId?: string | null } = {
     sendId: null,
     providerMessageId: payload['message-id'] ?? null,
     localMessageId: null,
   };
-  if (typeof payload.tag === 'string' && payload.tag.startsWith('send:')) {
-    const n = Number.parseInt(payload.tag.slice(5), 10);
-    if (Number.isFinite(n) && n > 0) correlation.sendId = n;
-  } else if (typeof payload.tag === 'string' && payload.tag.startsWith('msg:')) {
-    const localMessageId = payload.tag.slice(4).trim();
-    if (localMessageId.length > 0) correlation.localMessageId = localMessageId;
+  for (const tag of extractBrevoTags(payload)) {
+    if (tag.startsWith('send:')) {
+      const n = Number.parseInt(tag.slice(5), 10);
+      if (Number.isFinite(n) && n > 0) correlation.sendId = n;
+    } else if (tag.startsWith('msg:')) {
+      correlation.localMessageId = tag.slice(4).trim() || null;
+    }
   }
 
   const resolvedLineage = await resolveEmailSendLineage(env, emailLower, correlation);
@@ -205,8 +242,9 @@ export async function handleBrevoWebhook(
       email: emailLower,
     });
 
-    // Emit reverse tracking event to analytics (non-blocking)
-    void emitTrackingEvent(env, event, emailLower, payload, correlation, resolvedLineage).catch(async (err) => {
+    // Awaited: the runtime may cancel work still pending once we respond.
+    // Failures are recorded, never surfaced to Brevo.
+    await emitTrackingEvent(env, event, emailLower, payload, correlation, resolvedLineage).catch(async (err) => {
       const errorMessage = err instanceof Error ? err.message : String(err);
       console.error(`[Webhook:Brevo] reverse tracking emission error for ${event}/${emailLower}:`, err);
 
@@ -972,12 +1010,36 @@ export async function handleBrevoInbound(
     return signatureCheck;
   }
 
-  let payload: { From?: { Address?: string }; To?: { Address?: string }[]; Subject?: string; RawHtmlBody?: string; TextBody?: string };
+  let parsed: { items?: BrevoInboundEmail[] } & BrevoInboundEmail;
   try {
-    payload = JSON.parse(rawBody);
+    parsed = JSON.parse(rawBody);
   } catch {
     return badRequest(MESSAGES.errors.invalidWebhookPayload);
   }
+
+  // Brevo wraps parsed emails in `items`.
+  if (!Array.isArray(parsed?.items)) {
+    return processInboundReply(env, parsed ?? {});
+  }
+
+  let processed = 0;
+  let failed = false;
+  for (const item of parsed.items) {
+    const res = await processInboundReply(env, item ?? {});
+    if (res.ok) processed++;
+    if (res.status >= 500) failed = true;
+  }
+  return failed
+    ? serverError(MESSAGES.errors.internalError)
+    : ok({ processed, received: parsed.items.length });
+}
+
+interface BrevoInboundEmail {
+  From?: { Address?: string };
+  Subject?: string;
+}
+
+async function processInboundReply(env: Env, payload: BrevoInboundEmail): Promise<Response> {
 
   const fromEmail = payload.From?.Address?.trim().toLowerCase();
   if (!fromEmail) {
@@ -1168,6 +1230,14 @@ async function syncChannelAttemptStatus(
 
 const WEBHOOK_SIGNATURE_SKEW_SECS = 300;
 
+/**
+ * Verify the HMAC signature when the sender provides one.
+ *
+ * Brevo cannot sign its webhooks; it authenticates with the bearer token that
+ * `ensureWebhookAccess` has already checked. Unsigned requests are therefore
+ * accepted only when a webhook token is configured. A signature that is
+ * present must always be valid.
+ */
 async function verifyWebhookSignature(
   request: Request,
   env: Env,
@@ -1178,6 +1248,8 @@ async function verifyWebhookSignature(
 
   const timestampRaw = request.headers.get('x-webhook-timestamp');
   const signature = request.headers.get('x-webhook-signature');
+  const tokenConfigured = Boolean(env.WEBHOOK_TOKEN?.trim() || env.WEBHOOK_TOKEN_ROLLOVER?.trim());
+  if (!timestampRaw && !signature && tokenConfigured) return null;
   if (!timestampRaw || !signature) {
     return unauthorized('Missing webhook signature headers');
   }

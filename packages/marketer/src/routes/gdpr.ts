@@ -7,6 +7,8 @@
  *   GET  /api/affiliate/gdpr/export?code=&email=  — export all data
  *   DELETE /api/affiliate/gdpr/delete?code=&email= — erase all data
  *   POST /api/unsubscribe                         — opt-out of email
+ *   GET  /unsubscribe?email=                      — confirmation page linked from emails
+ *   POST /unsubscribe?email=                      — confirm, or RFC 8058 one-click
  */
 
 import type { Env } from '../types';
@@ -14,6 +16,7 @@ import { ok, badRequest, unauthorized, serverError } from '../lib/response';
 import { query, execute, hashEmail } from '../lib/db';
 import { verifyAffiliateCredentials } from '../lib/affiliate-auth';
 import { resolveAffiliateIdentity } from '../lib/affiliate-session';
+import { addSuppression } from '../lib/suppression';
 import {
   KV_PREFIX,
   PATTERNS,
@@ -139,6 +142,8 @@ export async function handleGdprDelete(
       expirationTtl: TTL.YEAR_1 * 10,
     });
 
+    await addSuppression(env.DB, email, 'unsubscribed', 'user_request');
+
     return ok({ deleted: true, note: MESSAGES.success.gdprDeleted });
   } catch (err) {
     console.error('[GDPR:Delete] Error:', err);
@@ -173,24 +178,71 @@ export async function handleUnsubscribe(
   }
 
   try {
-    // Persist unsubscribe flag — effectively permanent (10 years TTL)
-    await env.KV_MARKETING.put(`${KV_UNSUBSCRIBE_PREFIX}${email}`, '1', {
-      expirationTtl: TTL.YEAR_1 * 10,
-    });
-
-    // Cancel all scheduled email sends for this address
-    // We mark scheduled sends as cancelled by updating email_sends table
-    await execute(
-      env.DB,
-      `UPDATE email_sends SET status = 'cancelled' WHERE contact_email = ? AND status = 'scheduled'`,
-      [email]
-    );
-
+    await unsubscribeEmail(env, email);
     return ok({ unsubscribed: true, email });
   } catch (err) {
     console.error('[Unsubscribe] Error:', err);
     return serverError(MESSAGES.errors.internalError);
   }
+}
+
+/** Record a permanent opt-out and cancel anything still queued. */
+async function unsubscribeEmail(env: Env, email: string): Promise<void> {
+  await env.KV_MARKETING.put(`${KV_UNSUBSCRIBE_PREFIX}${email}`, '1', {
+    expirationTtl: TTL.YEAR_1 * 10,
+  });
+  // Enrollment checks D1, so without this the contact could be enrolled again.
+  await addSuppression(env.DB, email, 'unsubscribed', 'user_request');
+  await execute(
+    env.DB,
+    `UPDATE email_sends SET status = 'cancelled' WHERE contact_email = ? AND status = 'scheduled'`,
+    [email]
+  );
+}
+
+/**
+ * GET | POST /unsubscribe?email=
+ *
+ * GET only shows a confirmation button, because mail scanners follow links.
+ * POST opts out, from that button or a mail client's one-click unsubscribe.
+ */
+export async function handleUnsubscribePage(request: Request, env: Env): Promise<Response> {
+  const email = new URL(request.url).searchParams.get('email')?.trim().toLowerCase() ?? '';
+  if (!PATTERNS.EMAIL.test(email)) {
+    return unsubscribePage('Link not recognised', '<p>This unsubscribe link is incomplete. Please use the link in the email you received.</p>', 400);
+  }
+
+  const safeEmail = escapeHtml(email);
+  if (request.method !== 'POST') {
+    return unsubscribePage('Unsubscribe', `<p>Stop all emails to <strong>${safeEmail}</strong>?</p>
+<form method="post" action="/unsubscribe?email=${escapeHtml(encodeURIComponent(email))}"><button type="submit">Unsubscribe</button></form>`);
+  }
+
+  try {
+    await unsubscribeEmail(env, email);
+  } catch (err) {
+    console.error('[Unsubscribe] Error:', err);
+    return unsubscribePage('Something went wrong', '<p>We could not process your request. Please try again in a few minutes.</p>', 500);
+  }
+  return unsubscribePage('You are unsubscribed', `<p><strong>${safeEmail}</strong> will not receive any more emails from us.</p>`);
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function unsubscribePage(title: string, body: string, status = 200): Response {
+  return new Response(`<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${title}</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;color:#1e293b;background:#f8fafc;margin:0;padding:15vh 24px}main{max-width:440px;margin:auto;overflow-wrap:anywhere}h1{font-size:24px}button{font:inherit;padding:10px 20px;border:0;border-radius:6px;background:#1e293b;color:#fff;cursor:pointer}</style></head>
+<body><main><h1>${title}</h1>${body}</main></body></html>`, {
+    status,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+    },
+  });
 }
 
 /**

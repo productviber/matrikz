@@ -20,6 +20,8 @@ import {
 import { query, queryOne, execute, now } from './db';
 import { runWithConcurrency } from './concurrency';
 import { isUnsubscribed } from '../routes/gdpr';
+import { isSuppressed } from './suppression';
+import { loadDailyDeliverability } from './deliverability';
 import { executeSecondaryChannels } from './channel-orchestrator';
 import { getSubjectAllActiveChannels } from './growth/context';
 import {
@@ -99,6 +101,18 @@ function alignToRecipientSendWindow(earliestUtcTs: number, email: string): numbe
 
   const alignedUtcTs = Math.floor(local.getTime() / 1000) - offsetSeconds;
   return Math.max(alignedUtcTs, earliestUtcTs);
+}
+
+/**
+ * True when `utcTs` falls on a weekday inside the recipient's local send window.
+ * Weekday and hour are both local: 09:00 Monday in Sydney is still Sunday in UTC.
+ */
+export function isInRecipientSendWindow(utcTs: number, email: string): boolean {
+  const local = new Date((utcTs + resolveRecipientUtcOffset(email) * 3600) * 1000);
+  const localDay = local.getUTCDay();
+  const localHour = local.getUTCHours();
+  return localDay >= 1 && localDay <= 5
+    && localHour >= SEND_WINDOW.IDEAL_START && localHour < SEND_WINDOW.IDEAL_END;
 }
 
 export { pickWeightedIndex, recordVariantEngagement, loadVariantWeights };
@@ -440,33 +454,24 @@ export async function processDueEmails(
   }
 
   const nowDate = new Date(currentTime * 1000);
-  const utcHour = nowDate.getUTCHours();
-  const utcDay = nowDate.getUTCDay();
-  // Baseline business-hours gate (UTC) — per-prospect TLD-based adjustment below
-  const isWeekday = utcDay >= 1 && utcDay <= 5;
-  const isBusinessHours = options.force || (isWeekday && utcHour >= 7 && utcHour < 20);
-  // Wider window (7-20 UTC) since per-prospect check below tightens it
 
   let coldAutoPaused = false;
   {
     const yesterday = new Date(nowDate);
     yesterday.setUTCDate(yesterday.getUTCDate() - 1);
     const yesterdayKey = yesterday.toISOString().slice(0, 10);
-    const metricsJson = await env.KV_MARKETING.get(`${KV_PREFIX.OUTBOUND_DELIVERABILITY}${yesterdayKey}`);
-    if (metricsJson) {
-      const m = JSON.parse(metricsJson) as Record<string, number>;
-      const totalSent = (m.delivered ?? 0) + (m.bounced ?? 0);
-      if (totalSent >= 10) {
-        const bounceRate = (m.bounced ?? 0) / totalSent;
-        const complaintRate = (m.complained ?? 0) / totalSent;
-        if (bounceRate > COMPLIANCE.MAX_BOUNCE_RATE) {
-          console.error(`[Email] AUTO-PAUSE: bounce rate ${(bounceRate * 100).toFixed(1)}% exceeds ${COMPLIANCE.MAX_BOUNCE_RATE * 100}% threshold`);
-          coldAutoPaused = true;
-        }
-        if (complaintRate > COMPLIANCE.MAX_COMPLAINT_RATE) {
-          console.error(`[Email] AUTO-PAUSE: complaint rate ${(complaintRate * 100).toFixed(2)}% exceeds ${COMPLIANCE.MAX_COMPLAINT_RATE * 100}% threshold`);
-          coldAutoPaused = true;
-        }
+    const m = await loadDailyDeliverability(env, yesterdayKey);
+    const totalSent = m.delivered + m.bounced;
+    if (totalSent >= 10) {
+      const bounceRate = m.bounced / totalSent;
+      const complaintRate = m.complained / totalSent;
+      if (bounceRate > COMPLIANCE.MAX_BOUNCE_RATE) {
+        console.error(`[Email] AUTO-PAUSE: bounce rate ${(bounceRate * 100).toFixed(1)}% exceeds ${COMPLIANCE.MAX_BOUNCE_RATE * 100}% threshold`);
+        coldAutoPaused = true;
+      }
+      if (complaintRate > COMPLIANCE.MAX_COMPLAINT_RATE) {
+        console.error(`[Email] AUTO-PAUSE: complaint rate ${(complaintRate * 100).toFixed(2)}% exceeds ${COMPLIANCE.MAX_COMPLAINT_RATE * 100}% threshold`);
+        coldAutoPaused = true;
       }
     }
   }
@@ -477,21 +482,6 @@ export async function processDueEmails(
   let coldSendIndex = 0;
   const loopStartedAt = Date.now();
 
-  /**
-   * Check if the current UTC hour is within the prospect's local business window.
-   * Uses TLD heuristic — no external API needed.
-   */
-  const isInProspectSendWindow = (email: string): boolean => {
-    const domain = email.split('@')[1]?.toLowerCase() ?? '';
-    // Extract TLD: handle compound TLDs like co.uk
-    const parts = domain.split('.');
-    const tld2 = parts.length >= 3 ? `${parts[parts.length - 2]}.${parts[parts.length - 1]}` : '';
-    const tld1 = parts[parts.length - 1] ?? '';
-    const offset = TLD_UTC_OFFSET[tld2] ?? TLD_UTC_OFFSET[tld1] ?? 0;
-    const recipientHour = (utcHour + offset + 24) % 24;
-    return recipientHour >= SEND_WINDOW.IDEAL_START && recipientHour < SEND_WINDOW.IDEAL_END;
-  };
-
   const coldSends = dueSends.filter((send) => send.trigger_event?.startsWith('outbound.'));
   const warmSends = dueSends.filter((send) => !send.trigger_event?.startsWith('outbound.'));
 
@@ -500,6 +490,15 @@ export async function processDueEmails(
     isColdOutreach: boolean,
   ): Promise<boolean> => {
     try {
+      if (await isUnsubscribed(env, send.contact_email) || await isSuppressed(env.DB, send.contact_email)) {
+        await execute(
+          env.DB,
+          `UPDATE email_sends SET status = '${EMAIL_STATUS.CANCELLED}', error = 'suppressed' WHERE id = ?`,
+          [send.id],
+        );
+        return false;
+      }
+
       const contextJson = await env.KV_MARKETING.get(`${KV_PREFIX.EMAIL_CONTEXT}${send.contact_email}:${send.sequence_id}`);
       let baseContext = contextJson ? JSON.parse(contextJson) as Record<string, unknown> : {};
 
@@ -508,6 +507,13 @@ export async function processDueEmails(
         if (coldCtxJson) {
           baseContext = { ...baseContext, ...(JSON.parse(coldCtxJson) as Record<string, unknown>) };
         }
+      }
+
+      // Prospect context expires from KV. Without it the templates render blank
+      // names and scores, so hold the send (still scheduled) instead.
+      if (isColdOutreach && !baseContext.domain) {
+        console.warn(`[Email] Holding send ${send.id}: prospect context missing or expired`);
+        return false;
       }
 
       // Keep campaign slug in context so outbound analytics and AI personalization
@@ -782,13 +788,8 @@ export async function processDueEmails(
     }
 
     if (isColdOutreach) {
-      if (!isBusinessHours) {
-        skippedThrottle++;
-        continue;
-      }
-
       // Per-prospect send window: skip if it's outside their estimated local business hours
-      if (!options.force && !isInProspectSendWindow(send.contact_email)) {
+      if (!options.force && !isInRecipientSendWindow(currentTime, send.contact_email)) {
         continue; // Silently defer — will be picked up next cron run when their window aligns
       }
 

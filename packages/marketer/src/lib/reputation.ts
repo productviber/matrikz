@@ -9,6 +9,7 @@
 import type { Env } from '../types';
 import { KV_PREFIX, TTL } from '../constants';
 import { query, queryOne, now } from './db';
+import { loadDailyDeliverability } from './deliverability';
 
 const REPUTATION_KV_PREFIX = 'reputation:daily:';
 const REPUTATION_WINDOW_DAYS = 30;
@@ -60,17 +61,15 @@ export async function captureReputationSnapshot(env: Env): Promise<DailyReputati
     [todayStart, todayEnd],
   );
 
-  // Fetch deliverability counters from KV (more accurate for opens/clicks)
-  const deliverabilityJson = await env.KV_MARKETING.get(`${KV_PREFIX.OUTBOUND_DELIVERABILITY}${dateKey}`);
-  const deliverability = deliverabilityJson ? JSON.parse(deliverabilityJson) as Record<string, number> : {};
+  const deliverability = await loadDailyDeliverability(env, dateKey);
 
   const sent = stats?.sent ?? 0;
   const delivered = stats?.delivered ?? 0;
   const bounced = stats?.bounced ?? 0;
-  const complained = deliverability.complained ?? 0;
-  const opened = deliverability.opened ?? 0;
-  const clicked = deliverability.clicked ?? 0;
-  const replied = deliverability.replied ?? 0;
+  const complained = deliverability.complained;
+  const opened = deliverability.opened;
+  const clicked = deliverability.clicked;
+  const replied = deliverability.replied;
 
   const bounceRate = sent > 0 ? bounced / sent : 0;
   const complaintRate = sent > 0 ? complained / sent : 0;

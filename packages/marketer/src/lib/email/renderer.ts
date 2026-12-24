@@ -26,7 +26,11 @@ export async function renderTemplate(
 
   // Built-in fallback templates
   const template = BUILT_IN_TEMPLATES[templateKey] ?? BUILT_IN_TEMPLATES['generic'];
-  let html = interpolate(template, { ...vars, unsubscribe: unsubscribeFooter(String(vars.to ?? '')) });
+  let html = interpolate(template, {
+    ...vars,
+    planIntro: planIntro(vars.plan),
+    unsubscribe: unsubscribeFooter(String(vars.to ?? '')),
+  });
   return injectUtmParams(html, templateKey, String(vars.campaignSlug ?? 'outreach'));
 }
 
@@ -82,6 +86,12 @@ export function injectUtmParams(html: string, templateKey: string, campaignSlug:
   });
 }
 
+/** Opening line of the onboarding email. Free trials arrive here as the plan "trial". */
+function planIntro(plan: unknown): string {
+  if (plan === 'trial') return 'Your free trial is active.';
+  return plan ? `You've just unlocked the <strong>${String(plan)}</strong> plan.` : 'Your account is ready.';
+}
+
 /** Unsubscribe footer appended to all email templates */
 function unsubscribeFooter(to: string): string {
   return `<p style="${EMAIL_STYLES.SMALL_PRINT}; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="${APP_URLS.UNSUBSCRIBE(to)}" style="color: #888;">${MESSAGES.email.unsubscribeText}</a></p>`;
@@ -101,10 +111,10 @@ const BUILT_IN_TEMPLATES: Record<string, string> = {
     <div style="${EMAIL_STYLES.CONTAINER}">
       <h2 style="${EMAIL_STYLES.HEADING}">Welcome to Visibility! \uD83D\uDE80</h2>
       <p>Hi there,</p>
-      <p>You've just unlocked the <strong>{{plan}}</strong> plan. Here's how to get the most out of Visibility:</p>
+      <p>{{planIntro}} Here's how to get the most out of Visibility:</p>
       <ol>
-        <li><strong>Connect your site</strong> \u2014 Add your domain in the Cockpit dashboard</li>
-        <li><strong>Link Google Search Console</strong> \u2014 We'll pull in your real performance data</li>
+        <li><strong>Pick your site</strong> \u2014 Open your dashboard and choose the site to analyze</li>
+        <li><strong>See your real data</strong> \u2014 It comes straight from your Google Search Console</li>
         <li><strong>Check your Pulse</strong> \u2014 Your SEO health score updates daily</li>
       </ol>
       <p><a href="${APP_URLS.COCKPIT}" style="${EMAIL_STYLES.CTA_PRIMARY}">Open Your Dashboard \u2192</a></p>
@@ -116,13 +126,13 @@ const BUILT_IN_TEMPLATES: Record<string, string> = {
     <div style="${EMAIL_STYLES.CONTAINER}">
       <h2 style="${EMAIL_STYLES.HEADING}">Set up your first site in 2 minutes \u23F1\uFE0F</h2>
       <p>Hi there,</p>
-      <p>Most users see their first insights within 24 hours of connecting. If you haven't already:</p>
+      <p>If you haven't picked a site to analyze yet:</p>
       <ol>
-        <li>Go to your <a href="${APP_URLS.COCKPIT}">Cockpit</a></li>
-        <li>Click "Add Site" and enter your domain</li>
-        <li>Authorize Google Search Console access</li>
+        <li>Open <a href="${APP_URLS.COCKPIT}">your dashboard</a></li>
+        <li>Sign in with the Google account you use for Search Console</li>
+        <li>Pick your site from the list</li>
       </ol>
-      <p>That's it! We'll start analyzing your SEO health immediately.</p>
+      <p>Don't see your site? It needs to be verified in Google Search Console first.</p>
       <p style="${EMAIL_STYLES.FOOTER}">${EMAIL_STYLES.SIGN_OFF}</p>
       {{unsubscribe}}
     </div>

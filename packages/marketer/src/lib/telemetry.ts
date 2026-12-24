@@ -363,7 +363,11 @@ async function enqueueFallback(
 }
 
 async function updateDailyChannelCounters(env: Env, event: NormalizedTelemetryEvent): Promise<void> {
-  const metric = EVENT_COUNTER_FIELDS[event.type] ?? null;
+  // Brevo's `delivered` receipt shares the email_sent type with our own send
+  // event, so it must not be counted as a second send.
+  const metric = event.metadata.brevoEvent === 'delivered'
+    ? 'delivered_count'
+    : EVENT_COUNTER_FIELDS[event.type] ?? null;
   if (!metric) return;
 
   const dateKey = new Date(event.timestamp * 1000).toISOString().slice(0, 10);
