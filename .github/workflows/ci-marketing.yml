@@ -165,7 +165,9 @@ jobs:
 
       - name: Start dev server
         run: |
-          npx wrangler dev --port 8787 --local &
+          # wrangler.toml has a route, so wrangler dev would swap that hostname for
+          # localhost in response headers and break the CORS check.
+          npx wrangler dev --port 8787 --local --local-upstream localhost:8787 &
           echo "Waiting for dev server..."
           for i in $(seq 1 30); do
             if curl -sf http://localhost:8787/health > /dev/null 2>&1; then
