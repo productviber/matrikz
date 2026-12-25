@@ -47,7 +47,7 @@ export async function handleBrandsAdmin(request: Request, env: Env): Promise<Res
   try {
     if (rest.length > 0) return notFound();
     if (!slug) {
-      if (request.method === 'GET') return await listBrands(env);
+      if (request.method === 'GET') return await listBrands(request, env);
       if (request.method === 'POST') return await createBrand(env, await readBody(request));
       return notFound();
     }
@@ -132,9 +132,13 @@ function isHttpsUrl(value: string): boolean {
   }
 }
 
-async function listBrands(env: Env): Promise<Response> {
+async function listBrands(request: Request, env: Env): Promise<Response> {
   const rows = await query<BrandRow>(env.DB, `SELECT * FROM brands ORDER BY created_at, slug`);
-  return ok({ brands: await Promise.all(rows.map((row) => describeBrand(env, row))) });
+  return ok({
+    // This worker's own address, where brands send their events.
+    origin: new URL(request.url).origin,
+    brands: await Promise.all(rows.map((row) => describeBrand(env, row))),
+  });
 }
 
 async function createBrand(env: Env, body: Body): Promise<Response> {

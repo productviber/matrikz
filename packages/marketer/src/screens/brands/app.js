@@ -1,6 +1,6 @@
 /**
  * The brands page. Plain browser JavaScript, sent inside page.html by
- * routes/admin/brands-screen.ts. Everything shown comes from /api/admin/brands.
+ * routes/admin/brands-screen.ts. Everything shown comes from /api/admin.
  *
  * Text from the server is only ever added as text (see h). The one place an
  * email's own HTML is shown is inside sandboxed frames that cannot run scripts.
@@ -9,12 +9,17 @@
   'use strict';
 
   const KEY = 'brands-admin-key';
+  // The admin browser proxy (visibility-analytics/scripts) serves this page under
+  // /marketing and adds the key to every request itself, so there is no sign-in.
+  const BASE = location.pathname.replace(/\/admin\/brands\/?$/, '');
   const app = document.getElementById('app');
   const toastBox = document.getElementById('toast');
-  let key = sessionStorage.getItem(KEY) ?? '';
+  let key = BASE ? 'proxy' : sessionStorage.getItem(KEY) ?? '';
   let route = location.hash;
   let turn = 0;
   let unsaved = false;
+  /** A key just created, kept on screen until the page is left: { slug, key }. */
+  let newKey = null;
 
   // ─── Words ────────────────────────────────────────────────────────────────
 
@@ -36,13 +41,21 @@
     active: ['On', 'good'],
     paused: ['Paused', 'warn'],
   };
+  /** The furthest an email got, as [text, tone]. */
+  function progress(send) {
+    if (send.replied_at) return ['Replied', 'good'];
+    if (send.clicked_at) return ['Clicked', 'good'];
+    if (send.opened_at) return ['Opened', 'good'];
+    return { sent: ['Sent', 'good'], scheduled: ['Waiting', ''], cancelled: ['Cancelled', ''], failed: ['Failed', 'warn'] }[send.status]
+      ?? [send.status, ''];
+  }
   const PEOPLE = { prospect: 'Prospects', engaged: 'Engaged', lead: 'Leads', trial: 'On trial', customer: 'Customers', churned: 'Cancelled' };
   const FIELDS = {
     name: ['Brand name', ''],
     senderName: ['Sender name', 'Who the email is from, such as “Robin at Beeline”.'],
     senderEmail: ['Sender address', 'Its domain must be verified in Brevo, or emails will be refused.'],
     replyTo: ['Replies go to', 'Leave blank to use the sender address.'],
-    homeUrl: ['Home page', 'A full address, starting with https://'],
+    homeUrl: ['Home page', 'Where links in the emails go.'],
     appUrl: ['App or dashboard', 'Leave blank to use the home page.'],
     pricingUrl: ['Pricing page', 'Leave blank to use the home page.'],
     signOff: ['Sign-off', 'The last line of each email.'],
@@ -90,12 +103,14 @@
     toastTimer = setTimeout(() => { toastBox.className = ''; }, isError ? 9000 : 4000);
   }
 
-  async function api(method, path, body) {
+  const api = (method, path, body) => request(method, `/api/admin/brands${path}`, body);
+
+  async function request(method, path, body) {
     let response;
     try {
-      response = await fetch(`/api/admin/brands${path}`, {
+      response = await fetch(BASE + path, {
         method,
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        headers: { ...(BASE ? {} : { Authorization: `Bearer ${key}` }), 'Content-Type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
     } catch {
@@ -107,7 +122,7 @@
       ? 'Your admin key is no longer accepted. Sign out and in again.'
       : String(result.error ?? 'Something went wrong. Please try again.')
         // The server names fields the way the API does.
-        .replace(/^(\w+)(?= must| is required)/, (field) => FIELDS[field]?.[0] ?? field));
+        .replace(/^(\w+)(?= must| is required)/, (field) => FIELDS[field]?.[0] ?? words(field)));
     error.status = response.status;
     throw error;
   }
@@ -154,12 +169,28 @@
     });
   }
 
+  /** People type "example.com", so add the https:// for them. */
+  function urlInput(props) {
+    const input = h('input', { type: 'url', placeholder: 'https://', ...props });
+    input.addEventListener('change', () => {
+      const typed = input.value.trim();
+      if (typed && !/^[a-z]+:/i.test(typed) && !typed.startsWith('{{')) input.value = `https://${typed}`;
+    });
+    return input;
+  }
+
   const tag = (text, tone = '') => h('span', { class: `tag ${tone}` }, text);
   const link = (slug, ...rest) => `#/${[slug, ...rest].join('/')}`;
 
   // ─── Signing in ───────────────────────────────────────────────────────────
 
   function showSignIn() {
+    if (BASE) {
+      app.replaceChildren(h('div', { class: 'panel signin stack' },
+        h('h1', {}, 'Brands and emails'),
+        h('p', {}, 'The admin proxy’s key was not accepted. Start it again with the marketing worker’s key in MARKETING_ADMIN_TOKEN.')));
+      return;
+    }
     const input = h('input', { type: 'password', required: true, autocomplete: 'current-password' });
     const problem = h('p', { role: 'alert' });
     app.replaceChildren(h('form', {
@@ -190,6 +221,7 @@
     if (unsaved && !(await confirmLeave())) return;
     unsaved = false;
     turn++;
+    newKey = null;
     key = '';
     sessionStorage.removeItem(KEY);
     showSignIn();
@@ -211,6 +243,7 @@
       history.replaceState(null, '', target);
     }
     route = target;
+    newKey = null;
     render();
   });
   window.addEventListener('beforeunload', (event) => { if (unsaved) event.preventDefault(); });
@@ -226,7 +259,7 @@
     const mine = ++turn;
     const [slug, section, item] = location.hash.slice(2).split('/').map(decodeURIComponent);
     try {
-      const { brands } = await api('GET', '');
+      const { brands, origin } = await api('GET', '');
       const brand = brands.find((candidate) => candidate.slug === slug);
       if (!slug || (!brand && slug !== 'new')) {
         route = link(brands[0].slug);
@@ -236,7 +269,7 @@
       const content = slug === 'new' ? newBrandPage()
         : section === 'emails' && item ? await emailPage(brand, item)
           : section === 'new-series' ? newSeriesPage(brand)
-            : await brandPage(brand, section);
+            : await brandPage(brand, section, origin);
       // Someone may have moved on while this was loading.
       if (mine !== turn) return;
       app.replaceChildren(h('div', { class: 'shell' }, sidebar(brands, slug), h('main', { class: 'stack' }, content)));
@@ -258,18 +291,21 @@
       brands.map((brand) => h('a', { href: link(brand.slug), 'aria-current': brand.slug === current && 'page' },
         brand.name, tag(...STATUS[brand.status]))),
       h('a', { href: '#/new', 'aria-current': current === 'new' && 'page' }, 'Add a brand'),
-      h('button', { type: 'button', class: 'plain end', onclick: signOut }, 'Sign out'));
+      !BASE && h('button', { type: 'button', class: 'plain end', onclick: signOut }, 'Sign out'));
   }
 
   // ─── One brand ────────────────────────────────────────────────────────────
 
-  async function brandPage(brand, section = 'emails') {
+  async function brandPage(brand, section = 'emails', origin) {
     const isVisibility = brand.slug === 'visibility';
+    const { sequences } = await api('GET', `/${brand.slug}/sequences`);
+    const left = isVisibility ? [] : stepsLeft(brand, sequences, section);
     const people = Object.entries(brand.contacts).filter(([, count]) => count > 0);
-    const tabs = [['emails', 'Emails'], ['settings', 'Sender and links'], ...(isVisibility ? [] : [['connection', 'Connection']])];
+    const tabs = [['emails', 'Emails'], ['activity', 'Activity'], ['settings', 'Sender and links'], ...(isVisibility ? [] : [['connection', 'Connection']])];
     const body = section === 'settings' ? settingsForm(brand)
-      : section === 'connection' && !isVisibility ? connectionPanel(brand)
-        : await emailsTab(brand);
+      : section === 'connection' && !isVisibility ? connectionPanel(brand, origin)
+        : section === 'activity' ? await activityTab(brand)
+          : await emailsTab(brand, sequences);
 
     return [
       h('div', { class: 'row spread' },
@@ -279,18 +315,33 @@
           h('p', { class: 'muted small' }, people.length
             ? people.map(([status, count]) => `${PEOPLE[status] ?? words(status)}: ${count.toLocaleString()}`).join(', ')
             : 'No people yet')),
-        powerButton(brand)),
-      brand.missing.length > 0 && h('div', { class: 'notice' },
-        `${brand.name} cannot send yet. Still needed:`,
-        h('ul', {}, brand.missing.map((need) => h('li', {}, need))),
-        section !== 'settings' && h('a', { href: link(brand.slug, 'settings') }, 'Fill these in')),
+        powerButton(brand, sequences, left.length === 0)),
+      left.length > 0
+        ? h('div', { class: 'notice' },
+          brand.status === 'active' ? `${brand.name} is on, but this is still to do:` : `Before you turn ${brand.name} on:`,
+          h('ol', {}, left.map(([text, href]) => h('li', {}, href ? h('a', { href }, text) : text))))
+        : brand.status === 'draft' && h('div', { class: 'notice good' }, `${brand.name} is ready. Turn it on to start sending.`),
       h('div', { class: 'tabs' }, tabs.map(([id, label]) =>
         h('a', { href: link(brand.slug, id), 'aria-current': (section === id || (id === 'emails' && !tabs.some(([known]) => known === section))) && 'page' }, label))),
       body,
     ];
   }
 
-  function powerButton(brand) {
+  /** What a new brand still needs, in the order to do it: [text, link]. */
+  function stepsLeft(brand, sequences, section) {
+    const blank = ['senderName', 'senderEmail', 'homeUrl'].filter((name) => !brand.settings[name]);
+    const unwritten = sequences.flatMap((sequence) => sequence.steps).filter((step) => !step.hasEmail);
+    const count = unwritten.length === 1 ? '1 email' : `${unwritten.length} emails`;
+    return [
+      blank.length > 0 && [`Fill in the ${blank.map((name) => FIELDS[name][0].toLowerCase()).join(', ')}`, link(brand.slug, 'settings')],
+      sequences.length === 0 && ['Add a series of emails', link(brand.slug, 'new-series')],
+      unwritten.length > 0 && [`Write ${count}`, link(brand.slug, 'emails', unwritten[0].emailKey)],
+      sequences.length > 0 && !sequences.some((sequence) => sequence.active) && ['Turn on a series', section !== 'emails' && link(brand.slug, 'emails')],
+      !brand.hasEventKey && ['Connect its website or app, so we hear about signups', link(brand.slug, 'connection')],
+    ].filter(Boolean);
+  }
+
+  function powerButton(brand, sequences, ready) {
     if (brand.status === 'active') {
       return button('Pause', async () => {
         const sure = await ask({
@@ -302,7 +353,6 @@
       });
     }
     const el = button(brand.status === 'paused' ? 'Turn back on' : 'Turn on', async () => {
-      const sequences = brand.slug === 'visibility' ? [{ active: true }] : (await api('GET', `/${brand.slug}/sequences`)).sequences;
       const sure = await ask({
         title: `Turn on ${brand.name}?`,
         text: sequences.some((sequence) => sequence.active)
@@ -311,7 +361,7 @@
         confirm: 'Turn on',
       });
       if (sure) await setStatus(brand, 'active', `${brand.name} is on.`);
-    }, 'primary');
+    }, ready ? 'primary' : '');
     el.disabled = brand.missing.length > 0;
     return el;
   }
@@ -322,12 +372,30 @@
     await render();
   }
 
-  async function emailsTab(brand) {
+  async function activityTab(brand) {
+    const { sends } = await request('GET', `/api/admin/emails/sends?limit=50&brand=${encodeURIComponent(brand.slug)}`);
+    if (sends.length === 0) {
+      return h('section', { class: 'panel tight' },
+        h('h2', {}, 'Nothing sent yet'),
+        h('p', { class: 'muted' }, 'Emails appear here as soon as someone joins a series, starting with the ones waiting to go out.'));
+    }
+    return h('section', { class: 'panel' },
+      h('h2', {}, 'Latest emails'),
+      h('ul', { class: 'emails sends' }, sends.map((send) => {
+        const [text, tone] = progress(send);
+        return h('li', {},
+          h('span', { class: 'when muted small' }, dateText(send.sent_at ?? send.scheduled_at)),
+          h('span', { class: 'tight' },
+            h('div', { class: 'subject' }, send.contact_email),
+            h('div', { class: 'subject muted small' }, send.subject && send.subject !== send.template_key ? send.subject : words(send.template_key)),
+            send.error && h('div', { class: 'subject small' }, send.error === 'suppressed' ? 'On the do-not-contact list' : send.error)),
+          tag(text, tone));
+      })));
+  }
+
+  async function emailsTab(brand, sequences) {
     const isVisibility = brand.slug === 'visibility';
-    const [{ sequences }, { emails }] = await Promise.all([
-      api('GET', `/${brand.slug}/sequences`),
-      api('GET', `/${brand.slug}/emails`),
-    ]);
+    const { emails } = await api('GET', `/${brand.slug}/emails`);
     const byKey = new Map(emails.map((email) => [email.key, email]));
     const unused = emails.filter((email) => email.usedIn.length === 0);
 
@@ -383,10 +451,9 @@
     const inputs = {};
     const labels = names.map((name) => {
       const [label, hint] = FIELDS[name];
-      inputs[name] = h('input', {
-        value: values[name] ?? '', maxlength: 200, required: name === 'name', placeholder: hints[name],
-        type: /Email|replyTo/.test(name) ? 'email' : /Url/.test(name) ? 'url' : 'text',
-      });
+      const props = { value: values[name] ?? '', maxlength: 200, required: name === 'name', placeholder: hints[name] };
+      inputs[name] = /Url/.test(name) ? urlInput(props)
+        : h('input', { ...props, type: /Email|replyTo/.test(name) ? 'email' : 'text' });
       return h('label', {}, label, inputs[name], hint && h('span', { class: 'muted small' }, hint));
     });
     return { inputs, labels };
@@ -465,9 +532,8 @@
 
   // ─── Connection ───────────────────────────────────────────────────────────
 
-  function connectionPanel(brand) {
-    const address = `${location.origin}/api/brands/${brand.slug}/events`;
-    const result = h('div', { class: 'stack' });
+  function connectionPanel(brand, origin) {
+    const address = `${origin}/api/brands/${brand.slug}/events`;
     const example = [
       `curl -X POST ${address} \\`,
       '  -H "Authorization: Bearer YOUR_KEY" \\',
@@ -487,14 +553,13 @@
           if (brand.hasEventKey && !(await ask({
             title: 'Replace the key?', text: `The current key stops working at once, and ${brand.name} cannot report anything until it has the new one.`, confirm: 'Replace', danger: true,
           }))) return;
-          const { key: created } = await api('POST', `/${brand.slug}/event-key`);
-          brand.hasEventKey = true;
-          result.replaceChildren(h('div', { class: 'notice stack' },
-            h('p', {}, 'Copy this key now. It is not shown again.'),
-            h('div', { class: 'secret' }, created),
-            button('Copy key', async () => { await navigator.clipboard.writeText(created); toast('Key copied.'); })));
+          newKey = { slug: brand.slug, key: (await api('POST', `/${brand.slug}/event-key`)).key };
+          await render();
         })),
-      result,
+      newKey?.slug === brand.slug && h('div', { class: 'notice stack' },
+        h('p', {}, 'Copy this key now. It is not shown again once you leave this page.'),
+        h('div', { class: 'secret' }, newKey.key),
+        button('Copy key', async () => { await navigator.clipboard.writeText(newKey.key); toast('Key copied.'); })),
       h('details', {}, h('summary', {}, 'Example for a developer'), h('pre', {}, example)));
   }
 
@@ -514,7 +579,7 @@
       const row = h('div', { class: 'step' },
         h('strong', {}),
         h('input', { type: 'number', min: 0, max: 365, step: 'any', required: true, value: last ? Number(last.value) + 2 : 0, 'aria-label': 'Days after' }),
-        h('span', { class: 'muted' }, 'days after it happens'),
+        h('span', { class: 'muted' }, 'days after it happens (0 is right away)'),
         h('button', { type: 'button', class: 'plain', onclick() { if (rows.children.length > 1) { row.remove(); number(); } } }, 'Remove'));
       rows.append(row);
       number();
@@ -601,12 +666,8 @@
     let previewTurn = 0;
     async function drawPreview() {
       const mine = ++previewTurn;
-      if (!draft.subject.trim() && !isVisibility) {
-        previewNote.textContent = 'Add a subject to see the preview.';
-        return;
-      }
       try {
-        const shown = await api('POST', `${path}/preview`, content());
+        const shown = await api('POST', `${path}/preview`, { ...content(), ...(draft.subject.trim() ? {} : { subject: '(no subject yet)' }) });
         if (mine !== previewTurn) return;
         previewSubject.textContent = shown.subject;
         previewFrame.srcdoc = shown.html;
@@ -646,7 +707,7 @@
       await render();
     }, 'primary');
 
-    const testTo = h('input', { type: 'email', placeholder: 'you@example.com', 'aria-label': 'Send a test to' });
+    const testTo = h('input', { type: 'email', placeholder: 'you@example.com', 'aria-label': 'Send a test to', class: 'push' });
     const testButton = button('Send a test', async () => {
       if (!testTo.value.trim() || !testTo.checkValidity()) throw new Error('Enter the address to send the test to.');
       const result = await api('POST', `${path}/test`, { ...content(), to: testTo.value.trim() });
@@ -673,7 +734,8 @@
         h('a', { href: link(brand.slug) }, `Back to ${brand.name}`),
         h('div', { class: 'row' }, h('h1', {}, words(emailKey)),
           saved.source === 'missing' ? tag('Not written', 'warn') : isVisibility && saved.source === 'edited' && tag('Edited')),
-        uses.map((use) => h('p', { class: 'muted' }, use))),
+        uses.map((use) => h('p', { class: 'muted' }, use)),
+        h('p', { class: 'muted small' }, 'Saving changes this email for everyone who has not had it yet.')),
       h('section', { class: 'panel' },
         h('div', { class: 'editor' },
           h('div', { class: 'stack' },
@@ -683,8 +745,7 @@
             h('div', {}, writer.element)),
           h('div', { class: 'preview stack' },
             h('div', { class: 'tight' }, h('p', { class: 'muted small' }, 'How it will look'), previewSubject),
-            previewFrame, previewNote,
-            h('div', { class: 'row' }, h('div', { style: 'flex: 1 1 200px' }, testTo), testButton))),
+            previewFrame, previewNote)),
         h('div', { class: 'bar row' },
           saveButton,
           saved.source === 'edited' && saved.hasBuiltIn && button('Go back to the original', async () => {
@@ -695,7 +756,7 @@
             toast('The original is back in use.');
             await render();
           }),
-          h('span', { class: 'muted small' }, 'Saving changes this email for everyone who has not had it yet.'))),
+          testTo, testButton)),
       saved.earlier.length > 0 && h('details', { class: 'panel' },
         h('summary', {}, `Earlier versions (${saved.earlier.length})`),
         h('ul', { class: 'stack' }, saved.earlier.map((version) => h('li', {},
@@ -823,7 +884,7 @@
 
     function destination(current = '') {
       const known = links.some(([value]) => value === current);
-      const other = h('input', { type: 'url', placeholder: 'https://', value: known ? '' : current });
+      const other = urlInput({ value: known ? '' : current });
       const choice = h('select', {}, links.map(([value, text]) => h('option', { value }, text)), h('option', { value: '' }, 'Another address'));
       choice.value = known || !current ? (known ? current : links[0]?.[0] ?? '') : '';
       const sync = () => { other.parentElement.hidden = choice.value !== ''; other.required = choice.value === ''; };

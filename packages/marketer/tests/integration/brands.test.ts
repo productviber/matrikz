@@ -354,6 +354,25 @@ describe('setting up a brand', () => {
     expect((await call('GET', '/api/admin/brands')).status).toBe(401);
   });
 
+  it('can be followed in the list of sent emails', async () => {
+    const key = await setUpBeeline();
+    await sendEvent(key, 'user.signup', { email: 'sam@example.com', firstName: 'Sam' });
+    await db.run(`INSERT INTO email_sends (contact_email, sequence_id, step_id, status, scheduled_at)
+      SELECT 'ana@example.com', sequence_id, id, 'scheduled', 0 FROM email_steps WHERE template_key = 'welcome-signup'`);
+    const list = async (query: string) =>
+      (await call('GET', `/api/admin/emails/sends${query}`, undefined, { Authorization: 'Bearer admin-token' })).body.data.sends
+        .map((send: any) => send.contact_email).sort();
+
+    expect(await list('')).toEqual(['ana@example.com', 'sam@example.com']);
+    expect(await list('?brand=beeline')).toEqual(['sam@example.com']);
+    expect(await list('?brand=beeline&status=sent')).toEqual([]);
+    expect(await list('?brand=visibility&status=scheduled')).toEqual(['ana@example.com']);
+  });
+
+  it('gives the address its app should report to', async () => {
+    expect((await admin('GET', '')).body.data.origin).toBe(new URL(makeRequest('GET', '/').url).origin);
+  });
+
   it('previews and test-sends without touching the queue', async () => {
     await setUpBeeline();
     const preview = await admin('POST', '/beeline/emails/welcome/preview', { subject: 'Draft {{firstName}}', html: '<p>New</p>' });

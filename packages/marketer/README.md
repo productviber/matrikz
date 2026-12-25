@@ -47,7 +47,7 @@ A brand is something this worker promotes by email. Visibility is one; others ar
 
 A brand's daily cold-email limit is its own if it sends from its own domain. Affiliates, revenue figures and analytics reports are for Visibility only.
 
-**The page for this is `/admin/brands`** on the worker's address. Sign in with `ADMIN_TOKEN`. It adds and edits brands, writes emails with a live preview and a test send, and switches series and brands on and off. The page holds no data itself; the key you type is kept in that browser tab only and checked on every request. It is the same key as every other admin endpoint, so share it with care.
+**The page for this is `/admin/brands`** on the worker's address. Sign in with `ADMIN_TOKEN`. It adds and edits brands, writes emails with a live preview and a test send, and switches series and brands on and off. The page holds no data itself; the key you type is kept in that browser tab only and checked on every request. It is the same key as every other admin endpoint, so share it with care. It also opens through visibility-analytics' `scripts/admin-browser-proxy.mjs`, next to the Marketing Command Center, at `/marketing/admin/brands`; the proxy adds the key, so there is no sign-in.
 
 The same steps through the API (`Authorization: Bearer <ADMIN_TOKEN>`):
 
