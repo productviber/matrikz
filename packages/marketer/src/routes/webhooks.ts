@@ -16,6 +16,7 @@ import type { Env } from '../types';
 import { ok, badRequest, serverError, unauthorized } from '../lib/response';
 import { execute, now, query, queryOne } from '../lib/db';
 import { recordVariantEngagement, incrementCampaignMetric } from '../lib/email';
+import { recordOutcomes, type Outcome } from '../lib/email/outcomes';
 import { upsertGrowthSignal } from '../lib/growth/signals';
 import { ensureWebhookAccess, accessDenied } from '../lib/access';
 import { logEvent } from '../lib/observability';
@@ -73,6 +74,15 @@ interface BrevoWebhookPayload {
   /** Additional bounce details */
   ts_event?: number;
 }
+
+/** Events that say whether an email arrived. Opens and clicks are recorded by trackPositiveEvent. */
+const ARRIVAL: Partial<Record<BrevoEventType, Outcome>> = {
+  delivered: 'delivered',
+  hard_bounce: 'bounced',
+  soft_bounce: 'bounced',
+  invalid_email: 'bounced',
+  blocked: 'bounced',
+};
 
 const RETARGET_ACCELERATION_SECONDS = Object.freeze({
   opened: SECONDS_PER_DAY,
@@ -223,6 +233,13 @@ async function processBrevoEvent(env: Env, payload: BrevoWebhookPayload): Promis
 
       default:
         console.log(`[Webhook:Brevo] Unknown event: ${event} for ${emailLower}`);
+    }
+
+    const outcome = ARRIVAL[event];
+    if (outcome) {
+      await recordOutcomes(env.DB, outcome, [{
+        sendId: correlation.sendId ?? null, messageId: correlation.providerMessageId ?? null, email: emailLower, at: ts,
+      }]).catch((err) => console.warn(`[Webhook:Brevo] could not record ${event}:`, err));
     }
 
     // Update daily deliverability counters for auto-pause checks

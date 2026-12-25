@@ -410,6 +410,8 @@ export const KV_PREFIX = {
   AFFILIATE_APPLICATION: 'affiliate-application:',
   AFFILIATE_APPLICATIONS_PENDING: 'affiliate-applications:pending',
   EMAIL_CONTEXT: 'email-ctx:',
+  /** "loaded-at": when Brevo's log of past emails was last read to the end. */
+  EMAIL_HISTORY: 'email-history:',
   USER_CONVERSION: 'user-conversion:',
   DAILY_CONVERSIONS: 'daily-conversions:',
   DAILY_REVENUE: 'daily-revenue:',
@@ -616,6 +618,7 @@ export const CAMPAIGN_OBJECTIVE_STATUS = ['draft', 'active', 'paused', 'archived
 export const EMAIL_CONFIG = {
   DEFAULT_PROVIDER: 'brevo' as const,
   BREVO_API_URL: 'https://api.brevo.com/v3/smtp/email',
+  BREVO_EVENTS_URL: 'https://api.brevo.com/v3/smtp/statistics/events',
   BREVO_AUTH_HEADER: 'api-key',
   SENDGRID_API_URL: 'https://api.sendgrid.com/v3/mail/send',
   SENDGRID_CONTENT_TYPE: 'text/html',

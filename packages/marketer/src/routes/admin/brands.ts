@@ -5,6 +5,7 @@
  *   GET  POST        /api/admin/brands
  *   GET  PUT         /api/admin/brands/:slug
  *   POST             /api/admin/brands/:slug/event-key          new key for its events, shown once
+ *   GET              /api/admin/brands/:slug/results            see brand-results.ts
  *   GET              /api/admin/brands/:slug/contacts
  *   GET  POST        /api/admin/brands/:slug/sequences
  *   PUT  DELETE      /api/admin/brands/:slug/sequences/:id      { active }; delete only if never used
@@ -27,6 +28,7 @@ import { sha256Hex } from '../../lib/skrip/signing';
 import { isSuppressed } from '../../lib/suppression';
 import { isUnsubscribed } from '../gdpr';
 import { parsePositiveIntParam } from './admin-lib';
+import { brandResults } from './brand-results';
 
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])$/;
 const TEMPLATE_KEY = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])$/;
@@ -59,6 +61,7 @@ export async function handleBrandsAdmin(request: Request, env: Env): Promise<Res
       case 'GET': return ok(await describeBrand(env, row));
       case 'PUT': return await updateBrand(env, row, await readBody(request));
       case 'POST event-key': return await issueEventKey(env, row);
+      case 'GET results': return await brandResults(request, env, row);
       case 'GET contacts': return await listContacts(env, row, request);
       case 'GET sequences': return ok({ sequences: await loadSequences(env, slug) });
       case 'POST sequences': return await createSequence(env, row, await readBody(request));

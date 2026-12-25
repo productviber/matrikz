@@ -46,7 +46,9 @@
     if (send.replied_at) return ['Replied', 'good'];
     if (send.clicked_at) return ['Clicked', 'good'];
     if (send.opened_at) return ['Opened', 'good'];
-    return { sent: ['Sent', 'good'], scheduled: ['Waiting', ''], cancelled: ['Cancelled', ''], failed: ['Failed', 'warn'] }[send.status]
+    if (send.bounced_at && !send.delivered_at) return ['Did not arrive', 'warn'];
+    if (send.delivered_at) return ['Arrived', 'good'];
+    return { sent: ['Sent', 'good'], scheduled: ['Waiting', ''], paused: ['On hold', ''], cancelled: ['Cancelled', ''], failed: ['Failed', 'warn'] }[send.status]
       ?? [send.status, ''];
   }
   const PEOPLE = { prospect: 'Prospects', engaged: 'Engaged', lead: 'Leads', trial: 'On trial', customer: 'Customers', churned: 'Cancelled' };
@@ -296,16 +298,19 @@
 
   // ─── One brand ────────────────────────────────────────────────────────────
 
-  async function brandPage(brand, section = 'emails', origin) {
+  async function brandPage(brand, asked, origin) {
     const isVisibility = brand.slug === 'visibility';
+    const tabs = [['results', 'Results'], ['emails', 'Emails'], ['activity', 'Activity'], ['settings', 'Sender and links'], ...(isVisibility ? [] : [['connection', 'Connection']])];
+    // A brand that has never been on has no results, so start with its emails.
+    const section = tabs.some(([id]) => id === asked) ? asked : brand.status === 'draft' ? 'emails' : 'results';
     const { sequences } = await api('GET', `/${brand.slug}/sequences`);
     const left = isVisibility ? [] : stepsLeft(brand, sequences, section);
     const people = Object.entries(brand.contacts).filter(([, count]) => count > 0);
-    const tabs = [['emails', 'Emails'], ['activity', 'Activity'], ['settings', 'Sender and links'], ...(isVisibility ? [] : [['connection', 'Connection']])];
     const body = section === 'settings' ? settingsForm(brand)
-      : section === 'connection' && !isVisibility ? connectionPanel(brand, origin)
+      : section === 'connection' ? connectionPanel(brand, origin)
         : section === 'activity' ? await activityTab(brand)
-          : await emailsTab(brand, sequences);
+          : section === 'results' ? await resultsTab(brand)
+            : await emailsTab(brand, sequences);
 
     return [
       h('div', { class: 'row spread' },
@@ -322,7 +327,7 @@
           h('ol', {}, left.map(([text, href]) => h('li', {}, href ? h('a', { href }, text) : text))))
         : brand.status === 'draft' && h('div', { class: 'notice good' }, `${brand.name} is ready. Turn it on to start sending.`),
       h('div', { class: 'tabs' }, tabs.map(([id, label]) =>
-        h('a', { href: link(brand.slug, id), 'aria-current': (section === id || (id === 'emails' && !tabs.some(([known]) => known === section))) && 'page' }, label))),
+        h('a', { href: link(brand.slug, id), 'aria-current': section === id && 'page' }, label))),
       body,
     ];
   }
@@ -372,6 +377,131 @@
     await render();
   }
 
+  // ─── Results ──────────────────────────────────────────────────────────────
+
+  const PERIODS = [['0', 'All time'], ['365', 'Last 12 months'], ['90', 'Last 90 days'], ['30', 'Last 30 days']];
+  let period = '0';
+
+  const count = (number, one, many = `${one}s`) => `${number.toLocaleString()} ${number === 1 ? one : many}`;
+
+  /** A percentage, or the plain numbers when there are too few for one to mean anything. */
+  function share(part, whole) {
+    if (whole === 0) return '–';
+    if (whole < 20) return `${part} of ${whole}`;
+    const percent = (part / whole) * 100;
+    return part > 0 && percent < 1 ? '<1%' : `${Math.round(percent)}%`;
+  }
+
+  async function resultsTab(brand) {
+    const results = await api('GET', `/${brand.slug}/results${period === '0' ? '' : `?days=${period}`}`);
+    const { totals, people, joined } = results;
+    const known = totals.arrived + totals.refused;
+    const picker = h('select', {
+      'aria-label': 'Period', value: period,
+      onchange() { period = picker.value; render(); },
+    }, PERIODS.map(([value, label]) => h('option', { value }, label)));
+    picker.value = period;
+
+    if (totals.sent === 0) {
+      return h('section', { class: 'panel tight' },
+        h('div', { class: 'row spread' }, h('h2', {}, period === '0' ? 'Nothing sent yet' : 'Nothing sent in this period'), h('div', { class: 'picker' }, picker)),
+        h('p', { class: 'muted' }, 'Once emails go out, this shows how many arrive, get opened and lead to a signup.'));
+    }
+
+    // Each step is compared with the one it depends on, not with everything sent.
+    // With no reports at all a zero would be a guess, so those steps say so instead.
+    const steps = [
+      ['Sent', totals.sent, ''],
+      ['Arrived', totals.arrived, `${share(totals.arrived, known)} of those Brevo reported on`],
+      ['Opened', totals.opened, `${share(totals.opened, totals.arrived)} of those that arrived`],
+      ['Clicked', totals.clicked, `${share(totals.clicked, totals.arrived)} of those that arrived`],
+      results.repliesCounted && ['Replied', totals.replied, `${share(totals.replied, totals.arrived)} of those that arrived`],
+    ].filter(Boolean);
+    const inbox = brand.settings.replyTo ?? brand.sender?.email;
+
+    return h('div', { class: 'stack' },
+      h('section', { class: 'panel stack' },
+        h('div', { class: 'row spread' },
+          h('p', { class: 'headline' },
+            `${count(people, 'person was', 'people were')} emailed. `,
+            joined === 0 ? 'None of them has signed up or bought since.' : `${joined.toLocaleString()} of them signed up or bought since.`),
+          h('div', { class: 'picker' }, picker)),
+        h('dl', { class: 'funnel' }, steps.map(([label, number, note]) => h('div', {},
+          h('dt', {}, label),
+          h('dd', { class: 'bar-track', 'aria-hidden': 'true' }, number > 0 && h('span', { style: `width:${(number / totals.sent) * 100}%` })),
+          h('dd', {}, label !== 'Sent' && known === 0
+            ? h('span', { class: 'muted' }, 'Not known yet')
+            : [h('strong', {}, number.toLocaleString()), note && h('span', { class: 'muted small' }, ` ${note}`)])))),
+        h('ul', { class: 'muted small notes' },
+          h('li', {}, 'Signups are matched by email address, so someone who signs up with a different one is missed.'),
+          h('li', {}, 'Opens are a rough guide. Some mail apps hide them, and some security tools open every email.'),
+          results.optedOut > 0 && h('li', {}, `${count(results.optedOut, 'person', 'people')} asked not to be emailed again.`),
+          !results.repliesCounted && inbox && h('li', {}, `Replies go to ${inbox} and are not counted here.`),
+          results.unreported > 0 && results.historyLoaded && h('li', {}, `Brevo has no record of ${count(results.unreported, 'email')}, so percentages leave ${results.unreported === 1 ? 'it' : 'them'} out.`))),
+      results.unreported > 0 && !results.historyLoaded && historyNotice(results.unreported),
+      known >= 50 && totals.refused / known > 0.05 && h('div', { class: 'notice' },
+        `${share(totals.refused, known)} of emails did not arrive. Above 5%, mail services start to treat a sender as spam, so check the addresses before sending more.`),
+      results.series.map((series) => seriesResults(brand, series)));
+  }
+
+  function historyNotice(unreported) {
+    const status = h('p', { role: 'status', hidden: true });
+    const load = button('Load past results', async () => {
+      const mine = turn;
+      let cursor = null;
+      let found = 0;
+      status.hidden = false;
+      status.textContent = 'Asking Brevo…';
+      do {
+        let page;
+        try {
+          page = await request('POST', '/api/admin/emails/history', { cursor });
+        } catch (error) {
+          status.textContent = `Stopped. ${count(found, 'result')} loaded so far. Trying again is safe.`;
+          throw error;
+        }
+        cursor = page.cursor;
+        found += page.found;
+        status.textContent = `Reading back to ${new Date(page.readBackTo).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}. ${count(found, 'result')} so far. Keep this page open.`;
+      } while (cursor && mine === turn);
+      if (mine !== turn) return;
+      toast(`${count(found, 'result')} loaded.`);
+      await render();
+    });
+    return h('div', { class: 'notice stack' },
+      h('p', {}, `We don’t know yet what happened to ${count(unreported, 'of these emails', 'of these emails')}. Brevo may still have a record. Loading it sends nothing and changes no contacts.`),
+      load, status);
+  }
+
+  function seriesResults(brand, series) {
+    // Point out an email that clearly lags the rest, once there is enough to go on.
+    const judged = series.emails.filter((email) => email.arrived >= 50);
+    const rate = (email) => email.opened / email.arrived;
+    const usual = judged.reduce((total, email) => total + email.opened, 0) / judged.reduce((total, email) => total + email.arrived, 0);
+    const last = judged.length > 1 ? judged.reduce((lowest, email) => (rate(email) < rate(lowest) ? email : lowest)) : null;
+    const weakest = last && rate(last) < usual * 0.75 ? last : null;
+
+    return h('section', { class: 'panel' },
+      h('h2', {}, series.name),
+      h('p', { class: 'muted' }, `${eventText(series.event)}. ${count(series.people, 'person', 'people')} emailed.`),
+      h('div', { class: 'scroll' }, h('table', {},
+        h('thead', {}, h('tr', {}, ['Email', 'Sent', 'Arrived', 'Opened', 'Clicked'].map((label) => h('th', { scope: 'col' }, label)))),
+        h('tbody', {}, series.emails.map((email) => h('tr', {},
+          h('th', { scope: 'row' }, h('a', { href: link(brand.slug, 'emails', email.key) }, words(email.key)), ' ', email === weakest && tag('Opened least', 'warn')),
+          h('td', {}, email.sent.toLocaleString()),
+          h('td', {}, share(email.arrived, email.arrived + email.refused)),
+          h('td', {}, share(email.opened, email.arrived)),
+          h('td', {}, share(email.clicked, email.arrived))))))));
+  }
+
+  // ─── Activity ─────────────────────────────────────────────────────────────
+
+  /** The subject as sent. One with gaps was never sent, so its name says more. */
+  function subjectOrName(send) {
+    const usable = send.subject && send.subject !== send.template_key && !send.subject.includes('{{');
+    return usable ? send.subject : words(send.template_key);
+  }
+
   async function activityTab(brand) {
     const { sends } = await request('GET', `/api/admin/emails/sends?limit=50&brand=${encodeURIComponent(brand.slug)}`);
     if (sends.length === 0) {
@@ -384,11 +514,11 @@
       h('ul', { class: 'emails sends' }, sends.map((send) => {
         const [text, tone] = progress(send);
         return h('li', {},
-          h('span', { class: 'when muted small' }, dateText(send.sent_at ?? send.scheduled_at)),
+          h('span', { class: 'when muted small' }, send.status === 'paused' ? 'No date set' : dateText(send.sent_at ?? send.scheduled_at)),
           h('span', { class: 'tight' },
             h('div', { class: 'subject' }, send.contact_email),
-            h('div', { class: 'subject muted small' }, send.subject && send.subject !== send.template_key ? send.subject : words(send.template_key)),
-            send.error && h('div', { class: 'subject small' }, send.error === 'suppressed' ? 'On the do-not-contact list' : send.error)),
+            h('div', { class: 'subject muted small' }, subjectOrName(send)),
+            send.error && !send.sent_at && h('div', { class: 'subject small' }, send.error === 'suppressed' ? 'On the do-not-contact list' : send.error)),
           tag(text, tone));
       })));
   }
@@ -589,7 +719,7 @@
 
     return [
       h('div', { class: 'tight' },
-        h('a', { href: link(brand.slug) }, `Back to ${brand.name}`),
+        h('a', { href: link(brand.slug, 'emails') }, `Back to ${brand.name}`),
         h('h1', {}, 'Add a series'),
         h('p', { class: 'muted' }, 'It starts off. Next you write each email, then turn it on.')),
       h('form', {
@@ -612,7 +742,7 @@
               steps: delays.map((delayDays, index) => ({ emailKey: `${prefix}-${index + 1}`, delayDays })),
             });
             toast('Series added. Now write its emails.');
-            go(link(brand.slug));
+            go(link(brand.slug, 'emails'));
           } catch (error) {
             toast(error.message, true);
             save.disabled = false;
@@ -731,7 +861,7 @@
 
     return [
       h('div', { class: 'tight' },
-        h('a', { href: link(brand.slug) }, `Back to ${brand.name}`),
+        h('a', { href: link(brand.slug, 'emails') }, `Back to ${brand.name}`),
         h('div', { class: 'row' }, h('h1', {}, words(emailKey)),
           saved.source === 'missing' ? tag('Not written', 'warn') : isVisibility && saved.source === 'edited' && tag('Edited')),
         uses.map((use) => h('p', { class: 'muted' }, use)),
