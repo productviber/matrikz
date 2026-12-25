@@ -455,6 +455,8 @@ async function sendAnalyticsEvent(
     headers: {
       'Content-Type': 'application/json',
       'x-schema-version': schemaVersion,
+      // Analytics refuses any report that lacks the secret the two workers share.
+      ...(env.INTERNAL_SECRET ? { 'x-internal-secret': env.INTERNAL_SECRET } : {}),
     },
     body: JSON.stringify(payload),
   });
