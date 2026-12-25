@@ -45,6 +45,24 @@ main { padding: 28px clamp(16px, 4vw, 44px) 60px; max-width: 1240px; width: 100%
 .emails a:hover { background: var(--bg); }
 .emails .subject { overflow-wrap: anywhere; }
 
+.headline { font-size: 21px; font-weight: 600; line-height: 1.35; max-width: 34em; }
+.picker { flex: none; }
+.picker select { width: auto; margin: 0; }
+.stack > .funnel { margin: 20px 0 0; }
+.funnel { display: grid; gap: 10px; }
+.funnel > div { display: grid; grid-template-columns: 80px minmax(0, 1fr) minmax(0, 300px); gap: 14px; align-items: center; }
+.funnel dd { margin: 0; }
+.bar-track { height: 14px; }
+.bar-track span { display: block; height: 100%; min-width: 2px; background: var(--accent); border-radius: 0 4px 4px 0; }
+.notes { margin-bottom: 0; padding-left: 18px; }
+.scroll { overflow-x: auto; margin: 14px -20px -20px; }
+table { width: 100%; border-collapse: collapse; }
+@media (min-width: 901px) { table { table-layout: fixed; } th:first-child { width: 40%; } }
+th, td { padding: 11px 12px; border-top: 1px solid var(--line); text-align: right; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+thead th { color: var(--muted); font-size: 14px; }
+th:first-child { text-align: left; padding-left: 20px; white-space: normal; }
+td:last-child, th:last-child { padding-right: 20px; }
+
 button { font: inherit; font-weight: 600; padding: 8px 16px; border-radius: 6px; border: 1px solid #c3ccd7; background: var(--panel); color: var(--ink); cursor: pointer; }
 button:hover:not(:disabled) { background: var(--bg); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -90,6 +108,11 @@ dialog::backdrop { background: rgb(15 23 42 / .45); }
   .editor { grid-template-columns: minmax(0, 1fr); }
   .emails a, .sends li { grid-template-columns: minmax(0, 1fr) auto; }
   .bar { position: static; }
+  .funnel > div { grid-template-columns: 70px minmax(0, 1fr); gap: 4px 12px; }
+  .funnel dd:last-child { grid-column: 2; }
+  th, td { padding: 10px 5px; font-size: 14px; }
+  th:first-child { padding-left: 14px; }
+  td:last-child, th:last-child { padding-right: 14px; }
   .bar input { width: 100%; }
   .emails .when { grid-column: 1 / -1; margin-bottom: -10px; }
   .step { grid-template-columns: 70px 90px minmax(0, 1fr); }
