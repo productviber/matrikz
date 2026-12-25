@@ -179,6 +179,7 @@ import {
   handleGovernanceModeOverride,
   handleGovernanceExecutionSlo,
   handleBrandsAdmin,
+  handleBrandsScreen,
 } from './routes/admin';
 import { handleBrandEvent } from './events/brand-events';
 import { handleGdprExport, handleGdprDelete, handleUnsubscribe, handleUnsubscribePage } from './routes/gdpr';
@@ -481,6 +482,10 @@ export default {
       }
       if (method === 'POST' && path === '/api/admin/emails/process') {
         return handleProcessEmails(request, env);
+      }
+      // A page to open in a browser. It holds no data and asks for the admin key itself.
+      if (method === 'GET' && path === '/admin/brands') {
+        return handleBrandsScreen();
       }
       if (path === '/api/admin/brands' || path.startsWith('/api/admin/brands/')) {
         return handleBrandsAdmin(request, env);

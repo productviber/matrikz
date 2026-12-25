@@ -1,12 +1,13 @@
 /**
  * Admin API for brands: who an email is from, where its links go, and what it says.
+ * The page that uses it is brands-screen.ts.
  *
  *   GET  POST        /api/admin/brands
  *   GET  PUT         /api/admin/brands/:slug
  *   POST             /api/admin/brands/:slug/event-key          new key for its events, shown once
  *   GET              /api/admin/brands/:slug/contacts
  *   GET  POST        /api/admin/brands/:slug/sequences
- *   PUT              /api/admin/brands/:slug/sequences/:id      { active }
+ *   PUT  DELETE      /api/admin/brands/:slug/sequences/:id      { active }; delete only if never used
  *   GET              /api/admin/brands/:slug/emails
  *   GET  PUT  DELETE /api/admin/brands/:slug/emails/:key        read, edit, go back
  *   POST             /api/admin/brands/:slug/emails/:key/preview
@@ -62,6 +63,7 @@ export async function handleBrandsAdmin(request: Request, env: Env): Promise<Res
       case 'GET sequences': return ok({ sequences: await loadSequences(env, slug) });
       case 'POST sequences': return await createSequence(env, row, await readBody(request));
       case 'PUT sequences :item': return await updateSequence(env, row, Number(item), await readBody(request));
+      case 'DELETE sequences :item': return await deleteSequence(env, row, Number(item));
       case 'GET emails': return ok({ emails: await loadEmails(env, slug) });
       case 'GET emails :item': return await readEmail(env, row, item);
       case 'PUT emails :item': return await saveEmail(env, row, item, await readBody(request));
@@ -223,6 +225,8 @@ async function describeBrand(env: Env, row: BrandRow) {
     homeUrl: brand.homeUrl || null,
     appUrl: brand.appUrl || null,
     pricingUrl: brand.pricingUrl || null,
+    // As stored, before anything is filled in for a blank one.
+    settings: Object.fromEntries(Object.entries(BRAND_FIELDS).map(([field, { column }]) => [field, row[column]])),
     hasEventKey: Boolean(row.event_token_hash),
     contacts: Object.fromEntries(counts.map(({ status, count }) => [status, count])),
     missing: await missingBeforeSending(env, row),
@@ -349,6 +353,22 @@ async function updateSequence(env: Env, row: BrandRow, id: number, body: Body): 
   return ok({ ...sequence, active: body.active });
 }
 
+/** For one made by mistake. Once it has been used, its emails are part of the record. */
+async function deleteSequence(env: Env, row: BrandRow, id: number): Promise<Response> {
+  refuseVisibilitySequences(row);
+  const sequence = (await loadSequences(env, row.slug)).find((candidate) => candidate.id === id);
+  if (!sequence) return notFound('Unknown sequence');
+  if (sequence.active) throw new InputError('Switch this series off first');
+  if (await queryOne(env.DB, `SELECT id FROM email_sends WHERE sequence_id = ? LIMIT 1`, [id])) {
+    throw new InputError('This series has been used, so it can only be switched off');
+  }
+  await batch(env.DB, [
+    { sql: `DELETE FROM email_steps WHERE sequence_id = ?`, params: [id] },
+    { sql: `DELETE FROM email_sequences WHERE id = ? AND brand = ?`, params: [id, row.slug] },
+  ]);
+  return ok({ id, deleted: true });
+}
+
 // ─── Emails ─────────────────────────────────────────────────────────────────
 
 interface TemplateRow {
@@ -422,7 +442,11 @@ async function readEmail(env: Env, row: BrandRow, key: string): Promise<Response
     key,
     source: live ? 'edited' : 'built-in',
     subject: live?.subject ?? (builtIn ? await stepSubject(env, row.slug, key) : null),
+    subjectEdited: Boolean(live?.subject),
+    // Some of Visibility's emails try out several subjects. Setting one ends that.
+    subjectVaries: Boolean(builtIn && !live?.subject && visibilityValues(key, SAMPLE_VALUES).variantSubject),
     html,
+    hasBuiltIn: builtIn !== null,
     placeholders: [...Object.keys(brandPlaceholders(toBrand(env, row), '')), 'unsubscribe'],
     earlier: earlier.map(({ subject, html: earlierHtml, created_at }) => ({ subject, html: earlierHtml, savedAt: created_at })),
   });
@@ -475,6 +499,10 @@ const SAMPLE_VALUES = {
   auditScore: 62, auditGrade: 'C', issueCount: 7, passCount: 11,
 };
 
+function visibilityValues(key: string, context: Record<string, unknown>): Record<string, unknown> {
+  return (key.startsWith('cold-outreach-') ? prepareTemplateContext : prepareWarmTemplateContext)(context, key);
+}
+
 /** Renders saved wording, or unsaved `subject` / `html` from the request, with made-up values. */
 async function renderEmail(env: Env, row: BrandRow, key: string, body: Body) {
   const { live, html: savedHtml } = await findEmail(env, row, key);
@@ -491,8 +519,7 @@ async function renderEmail(env: Env, row: BrandRow, key: string, body: Body) {
   if (!brand.isDefault) {
     return composeBrandEmail(brand, { to, subject: subject ?? '', html, templateKey: key, campaignSlug: 'preview', context });
   }
-  const prepare = key.startsWith('cold-outreach-') ? prepareTemplateContext : prepareWarmTemplateContext;
-  const prepared: Record<string, unknown> = { ...prepare(context, key), ...brandPlaceholders(brand, to) };
+  const prepared: Record<string, unknown> = { ...visibilityValues(key, context), ...brandPlaceholders(brand, to) };
   const finalSubject = subject
     ? cleanSubject(interpolate(subject, prepared))
     : String(prepared.variantSubject ?? await stepSubject(env, DEFAULT_BRAND, key) ?? '');

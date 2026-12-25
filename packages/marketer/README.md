@@ -47,12 +47,14 @@ A brand is something this worker promotes by email. Visibility is one; others ar
 
 A brand's daily cold-email limit is its own if it sends from its own domain. Affiliates, revenue figures and analytics reports are for Visibility only.
 
-To add one (`Authorization: Bearer <ADMIN_TOKEN>`):
+**The page for this is `/admin/brands`** on the worker's address. Sign in with `ADMIN_TOKEN`. It adds and edits brands, writes emails with a live preview and a test send, and switches series and brands on and off. The page holds no data itself; the key you type is kept in that browser tab only and checked on every request. It is the same key as every other admin endpoint, so share it with care.
+
+The same steps through the API (`Authorization: Bearer <ADMIN_TOKEN>`):
 
 1. Verify the sender's domain with the email provider (Brevo).
 2. `POST /api/admin/brands` with `slug`, `name`, `senderName`, `senderEmail`, `homeUrl`, and optionally `replyTo`, `appUrl`, `pricingUrl`, `signOff`.
 3. `PUT /api/admin/brands/:slug/emails/:key` with `subject` and `html` for each email. `.../preview` shows it and `.../test` sends it to one address.
-4. `POST /api/admin/brands/:slug/sequences` with `name`, `event` and `steps: [{ emailKey, delayDays }]`, then `PUT .../sequences/:id` with `{ "active": true }`.
+4. `POST /api/admin/brands/:slug/sequences` with `name`, `event` and `steps: [{ emailKey, delayDays }]`, then `PUT .../sequences/:id` with `{ "active": true }`. `DELETE` removes one that is off and has never been used.
 5. `POST /api/admin/brands/:slug/event-key`, and give the key to the brand's app (see `IO_CONTRACTS.md`).
 6. `PUT /api/admin/brands/:slug` with `{ "status": "active" }`. This is refused, with a list of what is missing, until the brand can send. `"paused"` stops all its emails.
 
