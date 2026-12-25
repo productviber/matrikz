@@ -8,8 +8,13 @@ import {
 } from '../constants';
 import { resolveAffiliateIdentity } from './affiliate-session';
 import { timingSafeEqual } from './security';
+import { getBrandRow, isDefaultBrand } from './brands';
+import { sha256Hex } from './skrip/signing';
 
-export type AccessLane = 'admin' | 'user' | 'system' | 'agentic' | 'webhook';
+export type AccessLane = 'admin' | 'user' | 'system' | 'agentic' | 'webhook' | 'brand';
+
+/** Where a brand sends its events: /api/brands/<slug>/events */
+export const BRAND_EVENTS_PATH = /^\/api\/brands\/([a-z0-9-]+)\/events$/;
 
 export interface AccessDecision {
   ok: boolean;
@@ -178,6 +183,24 @@ export function ensureSystemAccess(
   }
 
   return allow('system');
+}
+
+/**
+ * A brand proves itself with the key issued to it, and can only report its own
+ * events. Being another of our workers is not enough, and Visibility keeps using
+ * the system lane.
+ */
+export async function ensureBrandAccess(request: Request, env: Env): Promise<AccessDecision> {
+  const slug = BRAND_EVENTS_PATH.exec(new URL(request.url).pathname)?.[1] ?? '';
+  const token = getBearerToken(request);
+  if (!token) return deny('brand', 401, 'Brand key required');
+
+  const row = isDefaultBrand(slug) ? null : await getBrandRow(env, slug);
+  // One answer for a wrong key and an unknown brand, so neither can be probed.
+  if (!row?.event_token_hash || !timingSafeEqual(await sha256Hex(token), row.event_token_hash)) {
+    return deny('brand', 401, 'Invalid brand key');
+  }
+  return allow('brand');
 }
 
 export function ensureWebhookAccess(request: Request, env: Env): AccessDecision {

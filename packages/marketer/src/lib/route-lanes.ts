@@ -1,4 +1,4 @@
-import type { AccessLane } from './access';
+import { BRAND_EVENTS_PATH, type AccessLane } from './access';
 
 interface RouteLaneRule {
   method: string | '*';
@@ -28,6 +28,8 @@ export const AGENTIC_ALLOWED_OPERATIONS: ReadonlyArray<{ method: string; descrip
 const RULES: RouteLaneRule[] = [
   // System ingress
   { method: 'POST', match: (path) => path === '/events', lane: 'system' },
+  // Other brands report their own events here, each with its own key.
+  { method: 'POST', match: (path) => BRAND_EVENTS_PATH.test(path), lane: 'brand' },
   // Internal service-to-service endpoints (analytics worker → marketing worker)
   // Auth: CF service-binding header OR x-system-token / SYSTEM_TOKEN.
   { method: '*', match: (path) => path.startsWith('/api/internal/'), lane: 'system' },

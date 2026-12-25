@@ -2,14 +2,25 @@ import type { Env } from '../../types';
 import { APP_URLS, EMAIL_CONFIG, EMAIL_STYLES, MESSAGES } from '../../constants';
 
 /**
- * Simple template renderer. Tries R2 first, then falls back to built-in templates.
- * Supports {{variable}} interpolation.
+ * Simple template renderer. Uses the edited copy when there is one, then R2, then
+ * the built-in templates. Supports {{variable}} interpolation.
  */
 export async function renderTemplate(
   env: Env,
   templateKey: string,
-  vars: Record<string, unknown>
+  vars: Record<string, unknown>,
+  editedHtml?: string | null,
 ): Promise<string> {
+  if (editedHtml) {
+    const html = interpolate(withUnsubscribe(editedHtml), {
+      ...vars,
+      planIntro: planIntro(vars.plan),
+      unsubscribe: unsubscribeFooter(String(vars.to ?? '')),
+      unsubscribeUrl: APP_URLS.UNSUBSCRIBE(String(vars.to ?? '')),
+    });
+    return injectUtmParams(html, templateKey, String(vars.campaignSlug ?? 'outreach'));
+  }
+
   // Try R2 first
   if (env.R2_ASSETS) {
     try {
@@ -55,16 +66,50 @@ function resolvePath(ctx: Record<string, unknown>, path: string): unknown {
   return cur;
 }
 
+/** `{{key}}`, `{{nested.key}}`, or `{{key|text to use when there is no value}}`. */
+const PLACEHOLDER = /\{\{\s*([\w.]+)\s*(?:\|([^{}]*))?\}\}/g;
+
 /**
  * Merge-field interpolation.
- * Supports both `{{flatKey}}` and `{{nested.key}}` paths.
- * Unresolved paths render as empty strings (template-safe default).
+ * Unresolved paths render as empty strings (template-safe default); pass
+ * `onMissing` to be told about them.
  */
-function interpolate(template: string, vars: Record<string, unknown>): string {
-  return template.replace(/\{\{([\w.]+)\}\}/g, (_, key: string) => {
+export function interpolate(
+  template: string,
+  vars: Record<string, unknown>,
+  options: { escape?: (value: string) => string; onMissing?: (key: string) => void } = {},
+): string {
+  const escape = options.escape ?? ((value: string) => value);
+  return template.replace(PLACEHOLDER, (_, key: string, fallback: string | undefined) => {
     const val = resolvePath(vars, key);
-    return val !== undefined && val !== null ? String(val) : '';
+    if (val !== undefined && val !== null && (val !== '' || fallback === undefined)) return escape(String(val));
+    if (fallback !== undefined) return escape(fallback.trim());
+    options.onMissing?.(key);
+    return '';
   });
+}
+
+/** Placeholders in a template, and whether each can be left without a value. */
+export function listPlaceholders(template: string): Array<{ key: string; hasFallback: boolean }> {
+  return Array.from(template.matchAll(PLACEHOLDER), (match) => ({ key: match[1], hasFallback: match[2] !== undefined }));
+}
+
+/** Text that looks like a placeholder but would reach the reader as typed. */
+export function findBrokenPlaceholder(template: string): string | null {
+  const rest = template.replace(PLACEHOLDER, '');
+  const at = rest.search(/\{\{|\}\}/);
+  return at === -1 ? null : rest.slice(Math.max(0, at - 10), at + 30).trim();
+}
+
+/** Every email must offer a way out, so add the footer when the copy leaves it off. */
+export function withUnsubscribe(html: string): string {
+  const offersIt = listPlaceholders(html).some(({ key }) => key === 'unsubscribe' || key === 'unsubscribeUrl');
+  return offersIt ? html : `${html}\n{{unsubscribe}}`;
+}
+
+/** The wording that ships with the code, for showing in an editor. */
+export function builtInTemplate(templateKey: string): string | null {
+  return Object.keys(BUILT_IN_TEMPLATES).includes(templateKey) ? BUILT_IN_TEMPLATES[templateKey] : null;
 }
 
 /**
@@ -93,7 +138,7 @@ function planIntro(plan: unknown): string {
 }
 
 /** Unsubscribe footer appended to all email templates */
-function unsubscribeFooter(to: string): string {
+export function unsubscribeFooter(to: string): string {
   return `<p style="${EMAIL_STYLES.SMALL_PRINT}; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="${APP_URLS.UNSUBSCRIBE(to)}" style="color: #888;">${MESSAGES.email.unsubscribeText}</a></p>`;
 }
 

@@ -2,6 +2,7 @@ import type { Env } from '../../types';
 import { AGENT_ACTION_EVENT, AGENT_ACTION_STATUS, AGENT_ACTION_TYPE, GROWTH_POLICY } from '../../constants';
 import { createAiEngineClient } from '../../lib/ai-engine/client';
 import { execute, now, query, queryOne } from '../../lib/db';
+import { DEFAULT_BRAND } from '../../lib/brands';
 import { listGrowthSignals } from '../../lib/growth/signals';
 import { attributeAgentActionOutcomes, markStaleAgentActions } from '../../lib/growth/outcomes';
 import { recordAgentActionEvent } from '../../lib/growth/actions';
@@ -121,6 +122,7 @@ export async function handleAdminAgenticPerformance(request: Request, env: Env):
              ON lower(es.contact_email) = lower(aa.subject_id)
             AND es.created_at >= aa.created_at
             AND (aa.outcome_due_at IS NULL OR es.created_at <= aa.outcome_due_at)
+            AND es.sequence_id IN (SELECT id FROM email_sequences WHERE brand = '${DEFAULT_BRAND}')
           WHERE aa.created_at >= ?
           GROUP BY aa.action_id, aa.subject_id
          HAVING email_sends > 0

@@ -23,7 +23,7 @@ Skrip (message-manufacturer-platform)  — Manufacturing / delivery
 
 ## Route Lanes
 
-Access is enforced by `src/lib/route-lanes.ts` across five lanes:
+Access is enforced by `src/lib/route-lanes.ts` across six lanes:
 
 | Lane      | Auth               | Namespace                  |
 |-----------|--------------------|----------------------------|
@@ -32,6 +32,33 @@ Access is enforced by `src/lib/route-lanes.ts` across five lanes:
 | system    | `SYSTEM_TOKEN`     | `/api/system/*`            |
 | webhook   | HMAC signature     | `/webhooks/*`              |
 | agentic   | `AGENT_TOKEN` + scopes | `/api/agentic/*`       |
+| brand     | that brand's own key   | `/api/brands/:slug/events` |
+
+## Brands
+
+A brand is something this worker promotes by email. Visibility is one; others are added through the admin API, with no code change or release. A brand is not a catalogue item: prices and stock belong to uni-cloud's product truth engine.
+
+| Each brand has its own | All brands share |
+|---|---|
+| sender, reply-to, links and sign-off | the do-not-contact list: one unsubscribe covers every brand |
+| emails, which can be edited, and series | the brake that stops cold emails when bounces or complaints rise |
+| contacts and where they stand | the minimum gap between cold emails to one company |
+| event key | the unsubscribe page |
+
+A brand's daily cold-email limit is its own if it sends from its own domain. Affiliates, revenue figures and analytics reports are for Visibility only.
+
+To add one (`Authorization: Bearer <ADMIN_TOKEN>`):
+
+1. Verify the sender's domain with the email provider (Brevo).
+2. `POST /api/admin/brands` with `slug`, `name`, `senderName`, `senderEmail`, `homeUrl`, and optionally `replyTo`, `appUrl`, `pricingUrl`, `signOff`.
+3. `PUT /api/admin/brands/:slug/emails/:key` with `subject` and `html` for each email. `.../preview` shows it and `.../test` sends it to one address.
+4. `POST /api/admin/brands/:slug/sequences` with `name`, `event` and `steps: [{ emailKey, delayDays }]`, then `PUT .../sequences/:id` with `{ "active": true }`.
+5. `POST /api/admin/brands/:slug/event-key`, and give the key to the brand's app (see `IO_CONTRACTS.md`).
+6. `PUT /api/admin/brands/:slug` with `{ "status": "active" }`. This is refused, with a list of what is missing, until the brand can send. `"paused"` stops all its emails.
+
+Emails can use `{{firstName}}` or any other field from the event, `{{firstName|there}}` for text to use when there is no value, and `{{brandName}}`, `{{signOff}}`, `{{homeUrl}}`, `{{appUrl}}`, `{{pricingUrl}}`, `{{email}}`. An email with a gap is cancelled, not sent. An unsubscribe footer is added unless the email has its own `{{unsubscribe}}`.
+
+Apply migration `0024_brands.sql` before deploying the code that needs it. Before going back to code older than that, pause every other brand: the older code would send their emails under Visibility's name.
 
 ## Agentic API (`/api/agentic/*`)
 

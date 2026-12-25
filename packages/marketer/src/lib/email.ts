@@ -34,8 +34,11 @@ import {
   prepareTemplateContext as prepareTemplateContextV2,
   prepareWarmTemplateContext,
 } from './email/context';
-import { renderTemplate } from './email/renderer';
+import { interpolate, renderTemplate } from './email/renderer';
+import { brandPlaceholders, cleanSubject, composeBrandEmail } from './email/brand-email';
 import { sendWithProvider } from './email/provider';
+import { getBrandContact } from './brand-contacts';
+import { coldSendCountKey, DEFAULT_BRAND, isDefaultBrand, listActiveBrands, type Brand } from './brands';
 import { emitTelemetryEvent } from './telemetry';
 import {
   checkThrottle,
@@ -271,6 +274,7 @@ function injectAiPersonalizationBlock(htmlBody: string, opening: string): string
  *   email_sends row (see migration 0010). Lets the admin metrics dashboard
  *   group opens / clicks / replies by capability hook. Pass `undefined` when
  *   the caller does not have a hook for this contact — the column is NULL.
+ * @param brand Whose sequences to use. Two brands can react to the same event.
  */
 export async function enrollInSequences(
   env: Env,
@@ -278,9 +282,11 @@ export async function enrollInSequences(
   triggerEvent: string,
   contextData?: Record<string, unknown>,
   capabilityHookId?: string | null,
+  brand: string = DEFAULT_BRAND,
 ): Promise<number> {
   const isOutboundTrigger = triggerEvent.startsWith('outbound.');
-  if (isOutboundTrigger) {
+  // Push and WhatsApp sign-ups are Visibility's, so they say nothing about other brands.
+  if (isOutboundTrigger && isDefaultBrand(brand)) {
     const activeChannels = await getSubjectAllActiveChannels(env, 'default', contactEmail);
     if (activeChannels.length > 0) {
       await cancelPendingEmails(env, contactEmail, triggerEvent);
@@ -293,8 +299,8 @@ export async function enrollInSequences(
 
   const sequences = await query<{ id: number; name: string }>(
     env.DB,
-    `SELECT id, name FROM email_sequences WHERE trigger_event = ? AND is_active = 1`,
-    [triggerEvent]
+    `SELECT id, name FROM email_sequences WHERE trigger_event = ? AND is_active = 1 AND brand = ?`,
+    [triggerEvent, brand]
   );
 
   if (sequences.length === 0) return 0;
@@ -370,40 +376,162 @@ export async function incrementCampaignMetric(
   }
 }
 
+type DueSend = EmailSendRow & {
+  subject: string;
+  template_key: string;
+  step_order: number;
+  sequence_name: string;
+  trigger_event: string;
+  /** The brand's own copy, or null to use what ships with the code (Visibility only). */
+  edited_subject: string | null;
+  edited_html: string | null;
+};
+
+/** Works out Visibility's subject and template values, including A/B variants and AI personalisation. */
+async function composeVisibilityEmail(
+  env: Env,
+  send: DueSend,
+  isColdOutreach: boolean,
+  baseContext: Record<string, unknown>,
+  campaignSlug: string,
+  brand: Brand,
+): Promise<{ subject: string; context: Record<string, unknown> }> {
+  const variantWeights = await loadVariantWeights(env.KV_MARKETING, send.template_key);
+  let context = isColdOutreach
+    ? prepareTemplateContext(baseContext, send.template_key, variantWeights)
+    : prepareWarmTemplateContext(baseContext, send.template_key, variantWeights);
+
+  if (isColdOutreach) {
+    const subjectPoolSize = typeof context._subjectPoolSize === 'number' ? context._subjectPoolSize : 0;
+    const bodyPoolSize = typeof context._bodyPoolSize === 'number' ? context._bodyPoolSize : 0;
+    const subjectWeightsKey = typeof context._subjectWeightsKey === 'string' ? context._subjectWeightsKey : null;
+    const bodyWeightsKey = typeof context._bodyWeightsKey === 'string' ? context._bodyWeightsKey : null;
+
+    let forcedSubjectIdx: number | null = null;
+    let forcedBodyIdx: number | null = null;
+
+    if (subjectPoolSize > 0) {
+      forcedSubjectIdx = await resolvePersistentVariantAssignment(env.KV_MARKETING, {
+        campaignSlug,
+        contactEmail: send.contact_email,
+        templateKey: send.template_key,
+        variantType: 'subject',
+        poolSize: subjectPoolSize,
+        weights: subjectWeightsKey ? variantWeights?.[subjectWeightsKey]?.slice(0, subjectPoolSize) : undefined,
+      });
+    }
+
+    if (bodyPoolSize > 0) {
+      forcedBodyIdx = await resolvePersistentVariantAssignment(env.KV_MARKETING, {
+        campaignSlug,
+        contactEmail: send.contact_email,
+        templateKey: send.template_key,
+        variantType: 'body',
+        poolSize: bodyPoolSize,
+        weights: bodyWeightsKey ? variantWeights?.[bodyWeightsKey]?.slice(0, bodyPoolSize) : undefined,
+      });
+    }
+
+    if (forcedSubjectIdx !== null || forcedBodyIdx !== null) {
+      const forcedContext = {
+        ...baseContext,
+        ...(forcedSubjectIdx !== null ? { _subjectVariantIdxForced: forcedSubjectIdx } : {}),
+        ...(forcedBodyIdx !== null ? { _bodyVariantIdxForced: forcedBodyIdx } : {}),
+      };
+      context = prepareTemplateContext(forcedContext, send.template_key, variantWeights);
+    }
+  }
+
+  let subject = (context.variantSubject)
+    ? String(context.variantSubject)
+    : send.subject;
+
+  if (isColdOutreach) {
+    const personalized = await applyAiPersonalizationForOutbound(env, {
+      to: send.contact_email,
+      templateKey: send.template_key,
+      subject,
+      context,
+      activeCampaignSlug: campaignSlug,
+    });
+    context = personalized.context;
+    subject = personalized.subject;
+  }
+
+  // An edited subject is final. Leave it out of the A/B results, which are about our own variants.
+  if (send.edited_subject) {
+    subject = cleanSubject(interpolate(send.edited_subject, { ...context, ...brandPlaceholders(brand, send.contact_email) }));
+    delete context._subjectVariantIdx;
+  }
+  if (send.edited_html && !send.edited_html.includes('bodyVariant')) {
+    delete context._bodyVariantIdx;
+  }
+
+  return { subject, context };
+}
+
 /**
- * Process all currently due scheduled emails.
+ * Process all currently due scheduled emails, up to `batchSize` per brand so one
+ * brand's backlog cannot hold up another's.
  */
 export async function processDueEmails(
   env: Env,
   batchSize: number = PAGINATION.DEFAULT_PAGE_SIZE,
   options: { force?: boolean } = {}
 ): Promise<number> {
+  const brands = await listActiveBrands(env);
+  const startedAt = Date.now();
+  // Cold sends share one time budget per run, so take turns going first.
+  const first = brands.length > 0 ? Math.floor(startedAt / 300_000) % brands.length : 0;
+
+  let sent = 0;
+  let failure: unknown = null;
+  for (const brand of [...brands.slice(first), ...brands.slice(0, first)]) {
+    try {
+      sent += await processDueEmailsForBrand(env, brand, batchSize, options, startedAt);
+    } catch (err) {
+      console.error(`[Email] Processing failed for ${brand.slug}: ${err instanceof Error ? err.message : err}`);
+      failure ??= err;
+    }
+  }
+  if (failure) throw failure;
+  return sent;
+}
+
+async function processDueEmailsForBrand(
+  env: Env,
+  brand: Brand,
+  batchSize: number,
+  options: { force?: boolean },
+  loopStartedAt: number,
+): Promise<number> {
+  // Without a sender or its own copy, a brand's emails wait. They never go out
+  // under Visibility's name or wording.
+  if (!brand.sender) return 0;
   const currentTime = now();
 
-  const dueSends = await query<EmailSendRow & {
-    subject: string;
-    template_key: string;
-    sequence_name: string;
-    trigger_event: string;
-  }>(
+  const dueSends = await query<DueSend>(
     env.DB,
-    `SELECT es.*, est.subject, est.template_key, seq.name as sequence_name, seq.trigger_event
+    `SELECT es.*, est.subject, est.template_key, est.step_order, seq.name as sequence_name, seq.trigger_event,
+            tpl.subject AS edited_subject, tpl.html AS edited_html
      FROM email_sends es
      JOIN email_steps est ON es.step_id = est.id
      JOIN email_sequences seq ON es.sequence_id = seq.id
-     WHERE es.status = '${EMAIL_STATUS.SCHEDULED}' AND es.scheduled_at <= ?
+     ${brand.isDefault ? 'LEFT JOIN' : 'JOIN'} email_templates tpl
+       ON tpl.brand = seq.brand AND tpl.template_key = est.template_key AND tpl.is_live = 1
+     WHERE es.status = '${EMAIL_STATUS.SCHEDULED}' AND es.scheduled_at <= ? AND seq.brand = ?
      ORDER BY es.scheduled_at ASC
      LIMIT ?`,
-    [currentTime, batchSize]
+    [currentTime, brand.slug, batchSize]
   );
 
   if (dueSends.length === 0) return 0;
 
-  const dateKey = todayDateKey();
+  const dateKey = coldSendCountKey(env, brand, todayDateKey());
   let coldBudgetExhausted = false;
   let coldThrottleChecked = false;
 
-  let activeCampaignSlug = 'cold-outreach-v1';
+  let activeCampaignSlug = brand.isDefault ? 'cold-outreach-v1' : `${brand.slug}-outreach`;
   let activeCampaignSchedule: ReadonlyArray<WarmupStep> | undefined;
   let activeCampaignChannels: string[] | null = null;
   let activeCampaignFallbackChain: string[] | null = null;
@@ -425,9 +553,10 @@ export async function processDueEmails(
         env.DB,
         `SELECT slug, warmup_schedule, channels_json, fallback_chain_json
            FROM outbound_campaigns
-          WHERE status = 'active'
+          WHERE status = 'active' AND brand = ?
           ORDER BY started_at DESC
           LIMIT 1`,
+        [brand.slug],
       );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -439,9 +568,10 @@ export async function processDueEmails(
         env.DB,
         `SELECT slug, warmup_schedule
            FROM outbound_campaigns
-          WHERE status = 'active'
+          WHERE status = 'active' AND brand = ?
           ORDER BY started_at DESC
           LIMIT 1`,
+        [brand.slug],
       );
     }
 
@@ -480,13 +610,12 @@ export async function processDueEmails(
   let skippedThrottle = 0;
   let skippedDomainGap = 0;
   let coldSendIndex = 0;
-  const loopStartedAt = Date.now();
 
   const coldSends = dueSends.filter((send) => send.trigger_event?.startsWith('outbound.'));
   const warmSends = dueSends.filter((send) => !send.trigger_event?.startsWith('outbound.'));
 
   const processSingleSend = async (
-    send: EmailSendRow & { subject: string; template_key: string; sequence_name: string; trigger_event: string },
+    send: DueSend,
     isColdOutreach: boolean,
   ): Promise<boolean> => {
     try {
@@ -501,8 +630,13 @@ export async function processDueEmails(
 
       const contextJson = await env.KV_MARKETING.get(`${KV_PREFIX.EMAIL_CONTEXT}${send.contact_email}:${send.sequence_id}`);
       let baseContext = contextJson ? JSON.parse(contextJson) as Record<string, unknown> : {};
+      if (!brand.isDefault && !contextJson) {
+        // The KV copy expires after 30 days, and a series can run longer than that.
+        const contact = await getBrandContact(env, brand.slug, send.contact_email);
+        baseContext = contact?.metadata ? JSON.parse(contact.metadata) as Record<string, unknown> : {};
+      }
 
-      if (isColdOutreach && Object.keys(baseContext).length <= 1) {
+      if (brand.isDefault && isColdOutreach && Object.keys(baseContext).length <= 1) {
         const coldCtxJson = await env.KV_MARKETING.get(`${KV_PREFIX.EMAIL_CONTEXT}${send.contact_email}:cold-outreach`);
         if (coldCtxJson) {
           baseContext = { ...baseContext, ...(JSON.parse(coldCtxJson) as Record<string, unknown>) };
@@ -511,7 +645,7 @@ export async function processDueEmails(
 
       // Prospect context expires from KV. Without it the templates render blank
       // names and scores, so hold the send (still scheduled) instead.
-      if (isColdOutreach && !baseContext.domain) {
+      if (brand.isDefault && isColdOutreach && !baseContext.domain) {
         console.warn(`[Email] Holding send ${send.id}: prospect context missing or expired`);
         return false;
       }
@@ -524,66 +658,32 @@ export async function processDueEmails(
         contactEmail: send.contact_email,
       };
 
-      const variantWeights = await loadVariantWeights(env.KV_MARKETING, send.template_key);
-      let context = isColdOutreach
-        ? prepareTemplateContext(baseContext, send.template_key, variantWeights)
-        : prepareWarmTemplateContext(baseContext, send.template_key, variantWeights);
-
-      if (isColdOutreach) {
-        const subjectPoolSize = typeof context._subjectPoolSize === 'number' ? context._subjectPoolSize : 0;
-        const bodyPoolSize = typeof context._bodyPoolSize === 'number' ? context._bodyPoolSize : 0;
-        const subjectWeightsKey = typeof context._subjectWeightsKey === 'string' ? context._subjectWeightsKey : null;
-        const bodyWeightsKey = typeof context._bodyWeightsKey === 'string' ? context._bodyWeightsKey : null;
-
-        let forcedSubjectIdx: number | null = null;
-        let forcedBodyIdx: number | null = null;
-
-        if (subjectPoolSize > 0) {
-          forcedSubjectIdx = await resolvePersistentVariantAssignment(env.KV_MARKETING, {
-            campaignSlug: activeCampaignSlug,
-            contactEmail: send.contact_email,
-            templateKey: send.template_key,
-            variantType: 'subject',
-            poolSize: subjectPoolSize,
-            weights: subjectWeightsKey ? variantWeights?.[subjectWeightsKey]?.slice(0, subjectPoolSize) : undefined,
-          });
-        }
-
-        if (bodyPoolSize > 0) {
-          forcedBodyIdx = await resolvePersistentVariantAssignment(env.KV_MARKETING, {
-            campaignSlug: activeCampaignSlug,
-            contactEmail: send.contact_email,
-            templateKey: send.template_key,
-            variantType: 'body',
-            poolSize: bodyPoolSize,
-            weights: bodyWeightsKey ? variantWeights?.[bodyWeightsKey]?.slice(0, bodyPoolSize) : undefined,
-          });
-        }
-
-        if (forcedSubjectIdx !== null || forcedBodyIdx !== null) {
-          const forcedContext = {
-            ...baseContext,
-            ...(forcedSubjectIdx !== null ? { _subjectVariantIdxForced: forcedSubjectIdx } : {}),
-            ...(forcedBodyIdx !== null ? { _bodyVariantIdxForced: forcedBodyIdx } : {}),
-          };
-          context = prepareTemplateContext(forcedContext, send.template_key, variantWeights);
-        }
-      }
-
-      let subject = (context.variantSubject)
-        ? String(context.variantSubject)
-        : send.subject;
-
-      if (isColdOutreach) {
-        const personalized = await applyAiPersonalizationForOutbound(env, {
+      let context = baseContext;
+      let subject: string;
+      let html: string | undefined;
+      if (brand.isDefault) {
+        ({ context, subject } = await composeVisibilityEmail(env, send, isColdOutreach, baseContext, activeCampaignSlug, brand));
+      } else {
+        const composed = composeBrandEmail(brand, {
           to: send.contact_email,
+          subject: send.edited_subject ?? send.subject,
+          html: send.edited_html ?? '',
           templateKey: send.template_key,
-          subject,
-          context,
-          activeCampaignSlug,
+          campaignSlug: activeCampaignSlug,
+          context: baseContext,
         });
-        context = personalized.context;
-        subject = personalized.subject;
+        if (composed.missing.length > 0) {
+          // Not "failed", which the reputation report counts as a bounce.
+          const reason = `No value for ${composed.missing.map((key) => `{{${key}}}`).join(', ')}`;
+          console.error(`[Email] Not sending ${send.id} (${brand.slug}, ${send.template_key}): ${reason}`);
+          await execute(
+            env.DB,
+            `UPDATE email_sends SET status = '${EMAIL_STATUS.CANCELLED}', error = ? WHERE id = ?`,
+            [reason, send.id],
+          );
+          return false;
+        }
+        ({ subject, html } = composed);
       }
 
       // Extract variant indices set by prepareTemplateContext / prepareWarmTemplateContext.
@@ -606,6 +706,9 @@ export async function processDueEmails(
         context,
         sendId: send.id,
         messageId: crypto.randomUUID(),
+        brand,
+        html,
+        editedHtml: send.edited_html,
       });
 
       const localMessageId = providerResult.localMessageId;
@@ -695,7 +798,8 @@ export async function processDueEmails(
       const variantLabel = (subjectVariantIdx != null || bodyVariantIdx != null)
         ? `s${subjectVariantIdx ?? 'na'}-b${bodyVariantIdx ?? 'na'}`
         : null;
-      await emitTelemetryEvent(env, {
+      // Analytics keeps Visibility's prospect records, so only Visibility's sends go there.
+      if (brand.isDefault) await emitTelemetryEvent(env, {
         type: EVENT_TYPES.OUTBOUND_EMAIL_SENT,
         tenantId,
         messageId: localMessageId,
@@ -728,7 +832,8 @@ export async function processDueEmails(
           await recordDomainSend(env.KV_MARKETING, domain, now());
         }
 
-        const prospectDomain = String(context.domain ?? domain ?? '');
+        // Push, WhatsApp and contact forms are worded for Visibility.
+        const prospectDomain = brand.isDefault ? String(context.domain ?? domain ?? '') : '';
         if (prospectDomain) {
           try {
             const secondaryChannels = await executeSecondaryChannels(
@@ -833,7 +938,7 @@ export async function processDueEmails(
         }
 
         // MX verification on first step only (step_order = 1) — skip entire send if domain has no MX
-        if (send.template_key.endsWith('-step1')) {
+        if (send.step_order === 1 || send.template_key.endsWith('-step1')) {
           const mxResult = await verifyEmailDomain(env.KV_MARKETING, send.contact_email);
           if (!mxResult.valid) {
             console.log(`[Email] MX verification failed for ${domain}: ${mxResult.reason}, cancelling sequence`);
@@ -867,20 +972,28 @@ export async function processDueEmails(
 }
 
 /**
- * Cancel pending scheduled emails for a contact.
+ * Cancel one brand's pending scheduled emails for a contact. `triggerEvent` limits
+ * it to one event's sequences, or to a family of them: `outbound.*`.
  */
 export async function cancelPendingEmails(
   env: Env,
   contactEmail: string,
-  triggerEvent?: string
+  triggerEvent?: string,
+  brand: string = DEFAULT_BRAND,
 ): Promise<number> {
-  let sql = `UPDATE email_sends SET status = '${EMAIL_STATUS.CANCELLED}' WHERE contact_email = ? AND status = '${EMAIL_STATUS.SCHEDULED}'`;
-  const params: unknown[] = [contactEmail];
+  let filter = 'brand = ?';
+  const params: unknown[] = [contactEmail, brand];
 
-  if (triggerEvent) {
-    sql += ` AND sequence_id IN (SELECT id FROM email_sequences WHERE trigger_event = ?)`;
+  if (triggerEvent?.endsWith('.*')) {
+    filter += ' AND substr(trigger_event, 1, ?) = ?';
+    params.push(triggerEvent.length - 1, triggerEvent.slice(0, -1));
+  } else if (triggerEvent) {
+    filter += ' AND trigger_event = ?';
     params.push(triggerEvent);
   }
+
+  const sql = `UPDATE email_sends SET status = '${EMAIL_STATUS.CANCELLED}' WHERE contact_email = ? AND status = '${EMAIL_STATUS.SCHEDULED}'
+     AND sequence_id IN (SELECT id FROM email_sequences WHERE ${filter})`;
 
   const result = await execute(env.DB, sql, params);
   return result.meta?.changes ?? 0;
@@ -895,6 +1008,10 @@ interface EmailPayload {
   sendId?: number;
   /** Canonical local message id persisted on email_sends.message_id. */
   messageId: string;
+  brand: Brand;
+  /** Finished body for brands other than Visibility, whose copy is rendered here. */
+  html?: string;
+  editedHtml?: string | null;
 }
 
 /**
@@ -908,18 +1025,19 @@ async function sendEmail(
   env: Env,
   payload: EmailPayload,
 ): Promise<{ messageId: string | null; localMessageId: string }> {
-  const { to, subject, templateKey, context, sendId, messageId } = payload;
+  const { to, subject, templateKey, context, sendId, messageId, brand } = payload;
 
   if (await isUnsubscribed(env, to)) {
     console.log(`[Email] Skipping send to ${to} - unsubscribed`);
     return { messageId: null, localMessageId: messageId };
   }
 
-  let htmlBody = await renderTemplate(env, templateKey, {
+  let htmlBody = payload.html ?? await renderTemplate(env, templateKey, {
     ...context,
+    ...(payload.editedHtml ? brandPlaceholders(brand, to) : {}),
     subject,
     to,
-  });
+  }, payload.editedHtml);
 
   const personalizationOpening = typeof context.aiPersonalizationOpening === 'string'
     ? context.aiPersonalizationOpening
@@ -933,12 +1051,13 @@ async function sendEmail(
     return { messageId: null, localMessageId: messageId };
   }
 
-  const isCold = templateKey.startsWith('cold-outreach-');
+  const isCold = brand.isDefault && templateKey.startsWith('cold-outreach-');
   const providerResult = await sendWithProvider(env, to, subject, htmlBody, {
     skipBulkHeaders: isCold,
     sendId,
     messageId,
     templateKey,
+    sender: brand.sender ?? undefined,
   });
   return {
     messageId: providerResult.messageId,
