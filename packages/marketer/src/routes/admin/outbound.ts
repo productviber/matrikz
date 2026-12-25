@@ -8,6 +8,7 @@ import { KV_PREFIX } from '../../constants';
 import { parsePositiveIntParam, safeJsonParse } from './admin-lib';
 import { getCorrelationId } from '../../lib/correlation';
 import { getReputationTrend } from '../../lib/reputation';
+import { DEFAULT_BRAND, getBrandRow } from '../../lib/brands';
 
 interface CampaignRow {
   id: number;
@@ -103,7 +104,7 @@ export async function handleOutboundHealth(
       `SELECT es.status, COUNT(*) as count
        FROM email_sends es
        JOIN email_sequences seq ON es.sequence_id = seq.id
-       WHERE seq.trigger_event = 'outbound.prospect_discovered'
+       WHERE seq.trigger_event = 'outbound.prospect_discovered' AND seq.brand = '${DEFAULT_BRAND}'
        GROUP BY es.status`
     );
 
@@ -120,7 +121,7 @@ export async function handleOutboundHealth(
        FROM email_sends es
        JOIN email_steps est ON es.step_id = est.id
        JOIN email_sequences seq ON es.sequence_id = seq.id
-       WHERE seq.trigger_event = 'outbound.prospect_discovered'
+       WHERE seq.trigger_event = 'outbound.prospect_discovered' AND seq.brand = '${DEFAULT_BRAND}'
        ORDER BY es.id DESC
        LIMIT 20`
     );
@@ -135,7 +136,7 @@ export async function handleOutboundHealth(
       `SELECT seq.*, COUNT(est.id) as step_count
        FROM email_sequences seq
        LEFT JOIN email_steps est ON seq.id = est.sequence_id
-       WHERE seq.trigger_event = 'outbound.prospect_discovered'
+       WHERE seq.trigger_event = 'outbound.prospect_discovered' AND seq.brand = '${DEFAULT_BRAND}'
        GROUP BY seq.id`
     );
 
@@ -498,6 +499,8 @@ export async function handleCreateOutboundCampaign(
     const body = await request.json() as {
       name?: string;
       slug?: string;
+      /** Whose campaign this is. Defaults to Visibility. */
+      brand?: string;
       sequence_id?: number;
       source_filter?: { sources?: string[]; min_score?: number };
       channels?: string[];
@@ -524,6 +527,15 @@ export async function handleCreateOutboundCampaign(
       [body.slug]
     );
     if (existing) return badRequest('A campaign with this slug already exists');
+
+    const brand = body.brand ?? DEFAULT_BRAND;
+    if (brand !== DEFAULT_BRAND) {
+      if (typeof brand !== 'string' || !(await getBrandRow(env, brand))) return badRequest('Unknown brand');
+      const sequence = body.sequence_id
+        ? await queryOne(env.DB, `SELECT id FROM email_sequences WHERE id = ? AND brand = ?`, [body.sequence_id, brand])
+        : null;
+      if (body.sequence_id && !sequence) return badRequest('That sequence belongs to another brand');
+    }
 
     const dailyLimit = body.daily_limit && body.daily_limit > 0
       ? Math.min(body.daily_limit, 200)
@@ -571,8 +583,8 @@ export async function handleCreateOutboundCampaign(
       await execute(
         env.DB,
         `INSERT INTO outbound_campaigns
-          (name, slug, sequence_id, source_filter, daily_limit, warmup_schedule, channels_json, fallback_chain_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          (name, slug, sequence_id, source_filter, daily_limit, warmup_schedule, channels_json, fallback_chain_json, brand)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           body.name,
           body.slug,
@@ -582,6 +594,7 @@ export async function handleCreateOutboundCampaign(
           warmupScheduleJson,
           channelsJson,
           fallbackChainJson,
+          brand,
         ]
       );
     } catch (insertErr) {
@@ -820,7 +833,7 @@ export async function handleOutboundFunnel(
         `SELECT es.status, COUNT(*) as count
          FROM email_sends es
          JOIN email_sequences seq ON es.sequence_id = seq.id
-         WHERE seq.trigger_event = 'outbound.prospect_discovered'
+         WHERE seq.trigger_event = 'outbound.prospect_discovered' AND seq.brand = '${DEFAULT_BRAND}'
          GROUP BY es.status`
       ),
       queryOne<{ count: number }>(

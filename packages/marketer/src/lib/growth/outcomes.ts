@@ -1,5 +1,6 @@
 import type { AgentActionRow, Env } from '../../types';
 import { AGENT_ACTION_EVENT, AGENT_ACTION_STATUS, AGENT_ACTION_TYPE, GROWTH_POLICY } from '../../constants';
+import { DEFAULT_BRAND } from '../brands';
 import { execute, now, query, queryOne } from '../db';
 import { recordAgentActionEvent, recordAgentActionOutcome } from './actions';
 import { sendOutcomeFeedback } from './feedbackClient';
@@ -73,6 +74,7 @@ async function readEmailEngagementObservedAt(
     `SELECT MIN(COALESCE(clicked_at, opened_at, replied_at)) AS observed_at
        FROM email_sends
       WHERE lower(contact_email) = lower(?)
+        AND sequence_id IN (SELECT id FROM email_sequences WHERE brand = '${DEFAULT_BRAND}')
         AND created_at >= ?
         AND (? IS NULL OR created_at <= ?)
         AND (clicked_at IS NOT NULL OR opened_at IS NOT NULL OR replied_at IS NOT NULL)`,

@@ -98,6 +98,30 @@ These events are accepted and logged but have minimal processing today:
 | `affiliate.click` | `{ affiliateCode, landingPage, referrer, country }` |
 | `insight.generated` | `{ userId, headlineType, insightCategory }` |
 
+### Events from other brands: `POST /api/brands/:slug/events`
+
+For brands other than Visibility. `Authorization: Bearer <the brand's event key>`.
+
+```jsonc
+{
+  "event": "user.signup",             // any "group.name"
+  "id": "evt_123",                    // unique to this event; repeats within 15 minutes get a 409
+  "timestamp": "2026-12-25T10:00:00Z", // within 5 minutes of now
+  "data": { "email": "sam@example.com", "firstName": "Sam" } // email required; the rest can be used in emails
+}
+```
+
+| Event | Contact becomes | Queued emails cancelled |
+|---|---|---|
+| `outbound.prospect_discovered` | `prospect` (skipped for personal, known and do-not-contact addresses) | none |
+| `lead.captured`, `user.signup` | `lead` | cold emails |
+| `trial.started` | `trial` | cold emails |
+| `user.converted` | `customer` | all of that brand's |
+| `user.churned` | `churned` | all of that brand's |
+| anything else | unchanged (`lead` if new) | none |
+
+The person is then enrolled in the brand's series for that event. Response: `{ "ok": true, "data": { "event", "status", "enrolled", "reason"? } }`.
+
 ### Event Ingestion Response
 
 ```jsonc
@@ -560,6 +584,9 @@ Manually trigger email processing (same as cron).
 ### `GET /api/admin/contacts?status=<s>&page=<n>&limit=<n>` 🔒 Admin
 List CRM contacts, filterable by status (`lead|trial|customer|churned`).
 
+### `/api/admin/brands/*` 🔒 Admin
+Brands, their emails, series, contacts and event keys. Routes are listed at the top of `src/routes/admin/brands.ts`; the README explains how to add a brand.
+
 ### `GET /api/admin/notifications?page=<n>&limit=<n>` 🔒 Admin
 Notification log (Slack/Discord/email delivery history).
 
@@ -636,7 +663,10 @@ Processes up to 100 due email sends per invocation. Sends via configured provide
 
 | Table | Purpose |
 |---|---|
-| `marketing_contacts` | CRM contacts with lifecycle status |
+| `marketing_contacts` | Visibility's contacts with lifecycle status |
+| `brands` | What we promote: sender, links, on/off |
+| `brand_contacts` | Contacts of every brand other than Visibility |
+| `email_templates` | Edited emails, with earlier versions |
 | `email_sequences` | Drip sequence definitions |
 | `email_steps` | Individual steps within sequences |
 | `email_sends` | Scheduled/sent/failed email records |

@@ -21,6 +21,8 @@ import { ensureWebhookAccess, accessDenied } from '../lib/access';
 import { logEvent } from '../lib/observability';
 import { emitTelemetryEvent } from '../lib/telemetry';
 import { addSuppression } from '../lib/suppression';
+import { DEFAULT_BRAND, isDefaultBrand } from '../lib/brands';
+import { markBrandContactEngaged } from '../lib/brand-contacts';
 import {
   KV_UNSUBSCRIBE_PREFIX,
   TTL,
@@ -227,7 +229,7 @@ async function processBrevoEvent(env: Env, payload: BrevoWebhookPayload): Promis
     await incrementDeliverabilityCounter(env, event);
 
     // Increment campaign-level aggregate metrics (P0: metrics were never counted)
-    await incrementCampaignMetricFromWebhook(env, event).catch((err) => {
+    await incrementCampaignMetricFromWebhook(env, event, resolvedLineage?.brand).catch((err) => {
       console.warn(`[Webhook:Brevo] campaign metric increment error:`, err);
     });
 
@@ -442,6 +444,7 @@ interface ResolvedEmailLineage {
   sent_at: number | null;
   message_id: string | null;
   brevo_message_id: string | null;
+  brand: string | null;
 }
 
 async function resolveEmailSendLineage(
@@ -452,7 +455,7 @@ async function resolveEmailSendLineage(
   const baseSql =
     `SELECT es.id, es.sequence_id, seq.trigger_event, est.template_key,
             es.subject_variant_idx, es.body_variant_idx, es.framing_tier,
-            es.sent_at, es.message_id, es.brevo_message_id
+            es.sent_at, es.message_id, es.brevo_message_id, seq.brand
        FROM email_sends es
        JOIN email_steps est ON est.id = es.step_id
        JOIN email_sequences seq ON seq.id = es.sequence_id`;
@@ -552,7 +555,9 @@ async function trackPositiveEvent(
         [ts, send.id],
       );
 
-      await execute(
+      if (!isDefaultBrand(send.brand)) {
+        await markBrandContactEngaged(env, send.brand as string, email, ts);
+      } else await execute(
         env.DB,
         `UPDATE marketing_contacts
             SET email_opened_at = COALESCE(email_opened_at, ?),
@@ -576,7 +581,9 @@ async function trackPositiveEvent(
         [ts, ts, send.id],
       );
 
-      await execute(
+      if (!isDefaultBrand(send.brand)) {
+        await markBrandContactEngaged(env, send.brand as string, email, ts);
+      } else await execute(
         env.DB,
         `UPDATE marketing_contacts
             SET email_opened_at = COALESCE(email_opened_at, ?),
@@ -593,6 +600,10 @@ async function trackPositiveEvent(
   } catch (err) {
     console.warn(`[Webhook:Brevo] email_sends engagement update failed for ${send.id}:`, err);
   }
+
+  // The rest tunes Visibility's own follow-ups. Other brands keep the timing and
+  // wording they were given.
+  if (!isDefaultBrand(send.brand)) return;
 
   // P5: tighten cadence for engaged outbound contacts and expose engagement
   // flags to template context (step3 retarget copy reads _hasOpened).
@@ -742,19 +753,22 @@ async function incrementDeliverabilityCounter(
  * Resolve the active campaign slug for metric attribution.
  * Cached in-memory for the duration of the request.
  */
-let _cachedCampaignSlug: string | null = null;
-async function getActiveCampaignSlug(env: Env): Promise<string | null> {
-  if (_cachedCampaignSlug !== null) return _cachedCampaignSlug;
+const _cachedCampaignSlugs = new Map<string, string>();
+async function getActiveCampaignSlug(env: Env, brand?: string | null): Promise<string | null> {
+  const owner = brand || DEFAULT_BRAND;
+  const cached = _cachedCampaignSlugs.get(owner);
+  if (cached) return cached;
   try {
     const row = await queryOne<{ slug: string }>(
       env.DB,
-      `SELECT slug FROM outbound_campaigns WHERE status IN ('active', 'paused') ORDER BY started_at DESC LIMIT 1`,
+      `SELECT slug FROM outbound_campaigns WHERE status IN ('active', 'paused') AND brand = ? ORDER BY started_at DESC LIMIT 1`,
+      [owner],
     );
-    _cachedCampaignSlug = row?.slug ?? null;
+    if (row?.slug) _cachedCampaignSlugs.set(owner, row.slug);
+    return row?.slug ?? null;
   } catch {
-    _cachedCampaignSlug = null;
+    return null;
   }
-  return _cachedCampaignSlug;
 }
 
 /**
@@ -764,6 +778,7 @@ async function getActiveCampaignSlug(env: Env): Promise<string | null> {
 async function incrementCampaignMetricFromWebhook(
   env: Env,
   event: BrevoEventType,
+  brand?: string | null,
 ): Promise<void> {
   const metricMap: Partial<Record<BrevoEventType, 'total_opened' | 'total_clicked' | 'total_bounced' | 'total_unsub'>> = {
     opened: 'total_opened',
@@ -776,7 +791,7 @@ async function incrementCampaignMetricFromWebhook(
   };
   const metric = metricMap[event];
   if (!metric) return;
-  const slug = await getActiveCampaignSlug(env);
+  const slug = await getActiveCampaignSlug(env, brand);
   if (!slug) return;
   await incrementCampaignMetric(env.DB, slug, metric);
 }
@@ -902,14 +917,16 @@ async function emitTrackingEvent(
     ?? correlation?.providerMessageId
     ?? `brevo:${email}:${receiptTs}`;
   const tenantId = await resolveTelemetryTenantId(env, email);
-  const activeCampaignSlug = await getActiveCampaignSlug(env);
+  const brand = resolvedLineage?.brand;
+  const activeCampaignSlug = await getActiveCampaignSlug(env, brand);
   const bounceType = brevoEvent === 'soft_bounce'
     ? 'transient'
     : brevoEvent === 'hard_bounce' || brevoEvent === 'invalid_email'
       ? 'permanent'
       : null;
 
-  await emitTelemetryEvent(env, {
+  // Analytics keeps Visibility's prospect records only.
+  if (isDefaultBrand(brand)) await emitTelemetryEvent(env, {
     type: eventType,
     tenantId,
     messageId: localMessageId,
@@ -960,7 +977,7 @@ async function emitTrackingEvent(
        updated_at = excluded.updated_at`,
     [
       tenantId,
-      activeCampaignSlug ?? 'cold-outreach-v1',
+      activeCampaignSlug ?? (isDefaultBrand(brand) ? 'cold-outreach-v1' : `${brand}-outreach`),
       resolvedLineage?.template_key ?? 'brevo-webhook',
       email,
       localMessageId,
@@ -1063,9 +1080,13 @@ async function processInboundReply(env: Env, payload: BrevoInboundEmail): Promis
       [EMAIL_STATUS.CANCELLED, fromEmail, EMAIL_STATUS.SCHEDULED]
     );
 
-    // 2. Update marketing contact status to indicate engagement
+    // 2. Update contact status to indicate engagement, for the brand that last wrote to them
     const engagedTs = Math.floor(Date.now() / 1000);
-    await execute(
+    const replyLineage = await resolveEmailSendLineage(env, fromEmail);
+    const repliedBrand = replyLineage?.brand;
+    if (!isDefaultBrand(repliedBrand)) {
+      await markBrandContactEngaged(env, repliedBrand as string, fromEmail, engagedTs);
+    } else await execute(
       env.DB,
       `UPDATE marketing_contacts
           SET status = 'engaged',
@@ -1145,11 +1166,10 @@ async function processInboundReply(env: Env, payload: BrevoInboundEmail): Promis
 
     // 4. Emit reply event to analytics with send/receipt lineage.
     const replyTs = Math.floor(Date.now() / 1000);
-    const replyLineage = await resolveEmailSendLineage(env, fromEmail);
     const tenantId = await resolveTelemetryTenantId(env, fromEmail);
     const messageId = replyLineage?.message_id ?? `reply:${fromEmail}:${replyTs}`;
 
-    await emitTelemetryEvent(env, {
+    if (isDefaultBrand(repliedBrand)) await emitTelemetryEvent(env, {
       type: EVENT_TYPES.OUTBOUND_EMAIL_REPLIED,
       tenantId,
       messageId,
@@ -1173,7 +1193,7 @@ async function processInboundReply(env: Env, payload: BrevoInboundEmail): Promis
     await incrementDeliverabilityCounter(env, 'reply' as BrevoEventType);
 
     // 5b. Increment campaign-level reply metric
-    const replySlug = await getActiveCampaignSlug(env);
+    const replySlug = await getActiveCampaignSlug(env, repliedBrand);
     if (replySlug) {
       await incrementCampaignMetric(env.DB, replySlug, 'total_replied').catch(() => { });
     }

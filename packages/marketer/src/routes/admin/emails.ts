@@ -47,7 +47,8 @@ export async function handleListEmailSends(
                     COALESCE(es.rendered_subject, est.subject) AS subject,
                     est.subject AS template_subject,
                     est.template_key,
-                    seq.name AS sequence_name
+                    seq.name AS sequence_name,
+                    seq.brand
      FROM email_sends es
      JOIN email_steps est ON es.step_id = est.id
      JOIN email_sequences seq ON es.sequence_id = seq.id`;

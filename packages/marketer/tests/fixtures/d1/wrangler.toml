@@ -1,0 +1,9 @@
+# Local, in-memory database for tests. Kept apart from the worker's own config
+# so tests never load its secrets or point at a real database.
+name = "marketer-test-db"
+compatibility_date = "2024-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "marketer-test-db"
+database_id = "00000000-0000-0000-0000-000000000000"

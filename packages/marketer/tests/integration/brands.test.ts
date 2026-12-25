@@ -1,0 +1,382 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import worker from '../../src/index';
+import { processDueEmails } from '../../src/lib/email';
+import { createMockCtx, makeRequest } from '../helpers';
+import { createRealDb, type RealDb } from '../real-db';
+
+/**
+ * A second brand, end to end: set up through the admin API, fed by its own
+ * events, sending through the shared queue. "Beeline" is made up.
+ */
+
+let db: RealDb;
+let env: any;
+/** What the email provider was asked to send. */
+let sent: any[];
+
+beforeAll(async () => { db = await createRealDb(); }, 60_000);
+afterAll(async () => { await db?.dispose(); });
+
+beforeEach(async () => {
+  await db.run(`DELETE FROM email_sends`);
+  await db.run(`DELETE FROM email_steps WHERE sequence_id IN (SELECT id FROM email_sequences WHERE brand != 'visibility')`);
+  await db.run(`DELETE FROM email_sequences WHERE brand != 'visibility'`);
+  await db.run(`DELETE FROM brands WHERE slug != 'visibility'`);
+  await db.run(`UPDATE brands SET status = 'active', paused_at = NULL, sender_name = NULL, sender_email = NULL`);
+  for (const table of ['email_templates', 'brand_contacts', 'marketing_contacts', 'suppression_list', 'outbound_campaigns']) {
+    await db.run(`DELETE FROM ${table}`);
+  }
+  env = db.env({
+    ADMIN_TOKEN: 'admin-token',
+    SYSTEM_TOKEN: 'system-token',
+    WEBHOOK_SIGNING_SECRET: 'webhook-secret',
+    WEBHOOK_TOKEN: 'hook-token',
+    AFFILIATE_AUTH_SECRET: 'affiliate-secret',
+    FROM_NAME: 'Alex from AXEO',
+    FROM_EMAIL: 'product@clodo.dev',
+  } as any);
+  sent = [];
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (String(url).includes('dns-query')) return Response.json({ Answer: [{ type: 15, data: '10 mx.example.com' }] });
+    if (String(url).includes('brevo')) sent.push(JSON.parse(String(init?.body)));
+    return Response.json({ messageId: `<provider-${sent.length}>` });
+  });
+});
+afterEach(() => { vi.unstubAllGlobals(); });
+
+async function call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+  const response = await worker.fetch(makeRequest(method, path, body, headers), env, createMockCtx());
+  return { status: response.status, body: await response.json() as any };
+}
+const admin = (method: string, path: string, body?: unknown) =>
+  call(method, `/api/admin/brands${path}`, body, { Authorization: 'Bearer admin-token' });
+
+let eventId = 0;
+function sendEvent(key: string, event: string, data: Record<string, unknown>, brand = 'beeline', extra: Record<string, unknown> = {}) {
+  return call('POST', `/api/brands/${brand}/events`, {
+    event, id: `evt-${++eventId}`, timestamp: new Date().toISOString(), data, ...extra,
+  }, { Authorization: `Bearer ${key}` });
+}
+
+const SETTINGS = {
+  slug: 'beeline', name: 'Beeline', senderName: 'Robin at Beeline', senderEmail: 'robin@beeline.test',
+  replyTo: 'help@beeline.test', homeUrl: 'https://beeline.test', appUrl: 'https://app.beeline.test',
+};
+const WELCOME = {
+  subject: 'Welcome to {{brandName}}, {{firstName|there}}',
+  html: '<p>Hi {{firstName|there}}, open <a href="{{appUrl}}">your account</a>.</p><p>{{signOff}}</p>',
+};
+
+/** A live brand with a one-email welcome series. Returns its event key. */
+async function setUpBeeline(steps = [{ emailKey: 'welcome', delayDays: 0 }], event = 'user.signup'): Promise<string> {
+  expect((await admin('POST', '', SETTINGS)).status).toBe(201);
+  for (const { emailKey } of steps) {
+    expect((await admin('PUT', `/beeline/emails/${emailKey}`, WELCOME)).status).toBe(200);
+  }
+  const sequence = await admin('POST', '/beeline/sequences', { name: 'Welcome', event, steps });
+  expect(sequence.status).toBe(201);
+  expect((await admin('PUT', `/beeline/sequences/${sequence.body.data.id}`, { active: true })).status).toBe(200);
+  expect((await admin('PUT', '/beeline', { status: 'active' })).status).toBe(200);
+  return (await admin('POST', '/beeline/event-key')).body.data.key;
+}
+
+const deliver = async () => {
+  await db.run(`UPDATE email_sends SET scheduled_at = 0 WHERE status = 'scheduled'`);
+  return processDueEmails(env, 50, { force: true });
+};
+const statusOf = async (email: string, table = 'brand_contacts') =>
+  (await db.all<{ status: string }>(`SELECT status FROM ${table} WHERE email = ?`, email))[0]?.status;
+
+describe('sending', () => {
+  it("uses the brand's own sender, links and wording", async () => {
+    const key = await setUpBeeline();
+    const result = await sendEvent(key, 'user.signup', { email: 'Sam@Example.com', firstName: 'Sam' });
+    expect(result.body.data).toMatchObject({ status: 'lead', enrolled: 1 });
+    expect(await deliver()).toBe(1);
+
+    const [email] = sent;
+    expect(email.sender).toEqual({ name: 'Robin at Beeline', email: 'robin@beeline.test' });
+    expect(email.replyTo).toEqual({ email: 'help@beeline.test' });
+    expect(email.to).toEqual([{ email: 'sam@example.com' }]);
+    expect(email.subject).toBe('Welcome to Beeline, Sam');
+    expect(email.htmlContent).toContain('https://app.beeline.test');
+    expect(email.htmlContent).toContain('— The Beeline team');
+    expect(email.htmlContent).toContain('/unsubscribe?email=sam');
+    expect(email.headers['List-Unsubscribe']).toContain('sam%40example.com');
+    // The unsubscribe page is shared, so it is the only mention of Visibility's address.
+    expect(email.htmlContent.replace(/https:\/\/visibility\.clodo\.dev\/unsubscribe[^"]*/g, '')).not.toMatch(/visibility|clodo|axeo/i);
+  });
+
+  it("does not tell analytics about another brand's emails", async () => {
+    const analytics = vi.spyOn(env.ANALYTICS, 'fetch');
+    const key = await setUpBeeline();
+    await sendEvent(key, 'user.signup', { email: 'sam@example.com' });
+    await deliver();
+    expect(sent).toHaveLength(1);
+    expect(analytics).not.toHaveBeenCalled();
+  });
+
+  it('escapes what an event says, and does not let it replace links', async () => {
+    const key = await setUpBeeline();
+    await sendEvent(key, 'user.signup', { email: 'sam@example.com', firstName: '<b>Sam</b>', appUrl: 'https://evil.test', unsubscribe: 'gone' });
+    await deliver();
+    expect(sent[0].htmlContent).not.toContain('<b>');
+    expect(sent[0].htmlContent).not.toContain('evil.test');
+    expect(sent[0].htmlContent).toContain('/unsubscribe?email=');
+  });
+
+  it('cancels an email that lacks a value, saying which', async () => {
+    const key = await setUpBeeline();
+    const saved = await admin('PUT', '/beeline/emails/welcome', { subject: 'Hi', html: '<p>Your code is {{code}}</p>' });
+    expect(saved.body.data.needsValues).toEqual(['code']);
+    await sendEvent(key, 'user.signup', { email: 'sam@example.com' });
+    expect(await deliver()).toBe(0);
+    expect(sent).toHaveLength(0);
+    expect(await db.all('SELECT status, error FROM email_sends')).toEqual([{ status: 'cancelled', error: 'No value for {{code}}' }]);
+  });
+
+  it('still knows the name after the 30-day copy has expired', async () => {
+    const key = await setUpBeeline();
+    await sendEvent(key, 'user.signup', { email: 'sam@example.com', firstName: 'Sam' });
+    const [{ sequence_id }] = await db.all<{ sequence_id: number }>('SELECT sequence_id FROM email_sends');
+    await env.KV_MARKETING.delete(`email-ctx:sam@example.com:${sequence_id}`);
+    await deliver();
+    expect(sent[0].subject).toBe('Welcome to Beeline, Sam');
+  });
+
+  it('holds an email with no wording instead of sending something else', async () => {
+    const key = await setUpBeeline();
+    await sendEvent(key, 'user.signup', { email: 'sam@example.com' });
+    await db.run(`UPDATE email_templates SET is_live = 0`);
+    expect(await deliver()).toBe(0);
+    expect(await db.all('SELECT status FROM email_sends')).toEqual([{ status: 'scheduled' }]);
+  });
+
+  it('respects one unsubscribe across all brands', async () => {
+    const key = await setUpBeeline();
+    await sendEvent(key, 'user.signup', { email: 'sam@example.com' });
+    await worker.fetch(new Request('https://test.workers.dev/unsubscribe?email=sam@example.com', { method: 'POST' }), env, createMockCtx());
+    expect(await deliver()).toBe(0);
+    const again = await sendEvent(key, 'plan.renewed', { email: 'sam@example.com' });
+    expect(again.body.data).toMatchObject({ enrolled: 0, reason: 'do_not_contact' });
+  });
+
+  it("does not let one brand's trouble stop another's emails", async () => {
+    const key = await setUpBeeline();
+    await sendEvent(key, 'user.signup', { email: 'sam@example.com' });
+    const [visibility] = await db.all<{ id: number; step: number }>(
+      `SELECT seq.id, MIN(est.id) AS step FROM email_sequences seq JOIN email_steps est ON est.sequence_id = seq.id
+        WHERE seq.brand = 'visibility' AND seq.trigger_event = 'user.churned' GROUP BY seq.id LIMIT 1`,
+    );
+    await db.run(`INSERT INTO email_sends (contact_email, sequence_id, step_id, status, scheduled_at) VALUES ('kim@example.org', ?, ?, 'scheduled', 0)`, visibility.id, visibility.step);
+    const prepare = env.DB.prepare.bind(env.DB);
+    env.DB = {
+      prepare: (sql: string) => {
+        const statement = prepare(sql);
+        if (!sql.includes('FROM email_sends es')) return statement;
+        return { bind: (...params: unknown[]) => { if (params.includes('beeline')) throw new Error('boom'); return statement.bind(...params); } };
+      },
+      batch: db.DB.batch.bind(db.DB),
+    };
+    await expect(deliver()).rejects.toThrow('boom');
+    expect(sent.map((email) => [email.sender.email, email.to[0].email])).toEqual([['product@clodo.dev', 'kim@example.org']]);
+  });
+});
+
+describe('pausing', () => {
+  it('sends nothing while paused, then carries on at the same pace', async () => {
+    const key = await setUpBeeline();
+    await sendEvent(key, 'user.signup', { email: 'sam@example.com' });
+    await admin('PUT', '/beeline', { status: 'paused' });
+    expect(await deliver()).toBe(0);
+    expect((await sendEvent(key, 'user.signup', { email: 'kim@example.com' })).body.data).toMatchObject({ enrolled: 0, reason: 'brand_not_active' });
+
+    await db.run(`UPDATE brands SET paused_at = paused_at - 1000 WHERE slug = 'beeline'`);
+    await db.run(`UPDATE email_sends SET scheduled_at = 5000`);
+    await admin('PUT', '/beeline', { status: 'active' });
+    const [{ scheduled_at }] = await db.all<{ scheduled_at: number }>('SELECT scheduled_at FROM email_sends');
+    expect(scheduled_at).toBeGreaterThanOrEqual(6000);
+    expect(scheduled_at).toBeLessThan(6060);
+    expect(await deliver()).toBe(1);
+  });
+});
+
+describe("a brand's events", () => {
+  it('need that brand\'s own key', async () => {
+    const key = await setUpBeeline();
+    await admin('POST', '', { slug: 'other', name: 'Other' });
+    const otherKey = (await admin('POST', '/other/event-key')).body.data.key;
+    const data = { email: 'sam@example.com' };
+
+    for (const wrong of [otherKey, 'nonsense', 'admin-token', 'system-token']) {
+      expect((await sendEvent(wrong, 'user.signup', data)).status, wrong).toBe(401);
+    }
+    const body = { event: 'user.signup', id: 'x', timestamp: new Date().toISOString(), data };
+    expect((await call('POST', '/api/brands/beeline/events', body, { 'cf-worker': 'visibility-analytics', 'x-source': 'visibility-analytics' })).status).toBe(401);
+    expect((await sendEvent(key, 'user.signup', data, 'visibility')).status).toBe(401);
+    expect((await sendEvent(key, 'user.signup', data, 'missing')).status).toBe(401);
+    expect(await db.all('SELECT * FROM brand_contacts')).toEqual([]);
+
+    // A new key replaces the old one, and only its hash is kept.
+    const newKey = (await admin('POST', '/beeline/event-key')).body.data.key;
+    expect((await sendEvent(key, 'user.signup', data)).status).toBe(401);
+    expect((await sendEvent(newKey, 'user.signup', data)).status).toBe(200);
+    expect(JSON.stringify(await db.all('SELECT * FROM brands'))).not.toContain(newKey);
+    expect(JSON.stringify((await admin('GET', '')).body)).not.toContain('token');
+  });
+
+  it('are checked, and counted once', async () => {
+    const key = await setUpBeeline();
+    const data = { email: 'sam@example.com' };
+    expect((await sendEvent(key, 'signup', data)).status).toBe(400);
+    expect((await sendEvent(key, 'user.signup', { email: 'nope' })).status).toBe(400);
+    expect((await sendEvent(key, 'user.signup', data, 'beeline', { timestamp: '2020-01-01T00:00:00Z' })).status).toBe(400);
+    expect((await sendEvent(key, 'user.signup', data, 'beeline', { id: 'same' })).status).toBe(200);
+    expect((await sendEvent(key, 'user.signup', data, 'beeline', { id: 'same' })).status).toBe(409);
+    expect(await db.all('SELECT id FROM email_sends')).toHaveLength(1);
+  });
+
+  it('move people forward, and stop emails that no longer fit', async () => {
+    const key = await setUpBeeline([{ emailKey: 'hello', delayDays: 0 }], 'outbound.prospect_discovered');
+    const email = 'sam@example.com';
+    expect((await sendEvent(key, 'outbound.prospect_discovered', { email })).body.data).toMatchObject({ status: 'prospect', enrolled: 1 });
+
+    expect((await sendEvent(key, 'user.signup', { email })).body.data.status).toBe('lead');
+    expect(await db.all('SELECT status FROM email_sends')).toEqual([{ status: 'cancelled' }]);
+    expect((await sendEvent(key, 'user.converted', { email })).body.data.status).toBe('customer');
+    expect((await sendEvent(key, 'user.signup', { email })).body.data.status).toBe('customer');
+    expect((await sendEvent(key, 'outbound.prospect_discovered', { email })).body.data).toMatchObject({ enrolled: 0, reason: 'already_known' });
+    expect((await sendEvent(key, 'outbound.prospect_discovered', { email: 'sam@gmail.com' })).body.data.reason).toBe('personal_address');
+    expect((await sendEvent(key, 'user.churned', { email })).body.data.status).toBe('churned');
+  });
+
+  it('leave Visibility alone', async () => {
+    const key = await setUpBeeline();
+    const email = 'sam@example.com';
+    await db.run(`INSERT INTO marketing_contacts (email, status) VALUES (?, 'customer')`, email);
+    const [{ id, step }] = await db.all<{ id: number; step: number }>(
+      `SELECT seq.id, MIN(est.id) AS step FROM email_sequences seq JOIN email_steps est ON est.sequence_id = seq.id
+        WHERE seq.brand = 'visibility' GROUP BY seq.id LIMIT 1`,
+    );
+    await db.run(`INSERT INTO email_sends (contact_email, sequence_id, step_id, status, scheduled_at) VALUES (?, ?, ?, 'scheduled', 4102444800)`, email, id, step);
+
+    await sendEvent(key, 'user.churned', { email });
+    expect(await statusOf(email)).toBe('churned');
+    expect(await statusOf(email, 'marketing_contacts')).toBe('customer');
+    expect(await db.all('SELECT status FROM email_sends')).toEqual([{ status: 'scheduled' }]);
+  });
+});
+
+describe('opens and replies', () => {
+  const brevo = (body: unknown, path = '') => call('POST', `/webhooks/brevo${path}`, body, { Authorization: 'Bearer hook-token' });
+
+  it('count for the brand that sent the email', async () => {
+    const key = await setUpBeeline([{ emailKey: 'hello', delayDays: 0 }], 'outbound.prospect_discovered');
+    const email = 'sam@example.com';
+    await db.run(`INSERT INTO marketing_contacts (email, status) VALUES (?, 'prospect')`, email);
+    await sendEvent(key, 'outbound.prospect_discovered', { email });
+    await deliver();
+    expect(sent).toHaveLength(1);
+
+    expect((await brevo({ event: 'opened', email, tags: sent[0].tags })).status).toBe(200);
+    expect(await statusOf(email)).toBe('engaged');
+    expect(await statusOf(email, 'marketing_contacts')).toBe('prospect');
+    expect((await db.all<any>('SELECT opened_at FROM email_sends'))[0].opened_at).toBeGreaterThan(0);
+
+    expect((await brevo({ From: { Address: email }, Subject: 'Re: hello' }, '/inbound')).status).toBe(200);
+    expect(await statusOf(email, 'marketing_contacts')).toBe('prospect');
+  });
+});
+
+describe('setting up a brand', () => {
+  it('is refused until it has a sender and every email', async () => {
+    await admin('POST', '', { slug: 'beeline', name: 'Beeline' });
+    const early = await admin('PUT', '/beeline', { status: 'active' });
+    expect(early.status).toBe(409);
+    expect(early.body.missing).toEqual(['sender name', 'sender email', 'home page link']);
+
+    const { body } = await admin('POST', '/beeline/sequences', { name: 'Welcome', event: 'user.signup', steps: [{ emailKey: 'welcome', delayDays: 0 }] });
+    expect(body.data.active).toBe(false);
+    const on = await admin('PUT', `/beeline/sequences/${body.data.id}`, { active: true });
+    expect(on.status).toBe(409);
+    expect(on.body.missing).toEqual(['email "welcome"']);
+  });
+
+  it('refuses settings and wording that would misbehave', async () => {
+    await setUpBeeline();
+    const bad: Array<[string, string, unknown]> = [
+      ['POST', '', { slug: 'Bad Slug', name: 'x' }],
+      ['POST', '', { slug: 'beeline', name: 'again' }],
+      ['PUT', '/beeline', { homeUrl: 'javascript:alert(1)' }],
+      ['PUT', '/beeline', { senderName: 'A\r\nBcc: x@example.com' }],
+      ['PUT', '/beeline', { senderEmail: 'nope' }],
+      ['PUT', '/beeline/emails/welcome', { subject: 'Hi', html: '<script>1</script>' }],
+      ['PUT', '/beeline/emails/welcome', { subject: 'Hi', html: 'Hi {{first name}}' }],
+      ['PUT', '/beeline/emails/welcome', { html: 'no subject' }],
+      ['DELETE', '/beeline/emails/welcome', undefined],
+      ['PUT', '/visibility/emails/made-up', { html: 'x' }],
+      ['PUT', '/visibility', { homeUrl: 'https://example.com' }],
+      ['POST', '/visibility/event-key', undefined],
+    ];
+    for (const [method, path, body] of bad) {
+      expect((await admin(method, path, body)).status, `${method} ${path} ${JSON.stringify(body)}`).toBe(400);
+    }
+    expect((await call('GET', '/api/admin/brands')).status).toBe(401);
+  });
+
+  it('previews and test-sends without touching the queue', async () => {
+    await setUpBeeline();
+    const preview = await admin('POST', '/beeline/emails/welcome/preview', { subject: 'Draft {{firstName}}', html: '<p>New</p>' });
+    expect(preview.body.data).toMatchObject({ subject: 'Draft Sam', missing: [] });
+    expect((await admin('GET', '/beeline/emails/welcome')).body.data.subject).toBe(WELCOME.subject);
+
+    expect((await admin('POST', '/beeline/emails/welcome/test', { to: 'me@example.com' })).body.data.sent).toBe(true);
+    expect(sent[0]).toMatchObject({ subject: '[Test] Welcome to Beeline, Sam', sender: { email: 'robin@beeline.test' } });
+    expect(await db.all('SELECT id FROM email_sends')).toEqual([]);
+  });
+});
+
+describe("editing Visibility's emails", () => {
+  it('uses the edit, keeps the old wording, and can go back', async () => {
+    const [{ id, step, template_key }] = await db.all<{ id: number; step: number; template_key: string }>(
+      `SELECT seq.id, est.id AS step, est.template_key FROM email_sequences seq JOIN email_steps est ON est.sequence_id = seq.id
+        WHERE seq.trigger_event = 'user.churned' ORDER BY est.id LIMIT 1`,
+    );
+    const send = async () => {
+      sent = [];
+      await db.run(`DELETE FROM email_sends`);
+      await db.run(`INSERT INTO email_sends (contact_email, sequence_id, step_id, status, scheduled_at) VALUES ('sam@example.com', ?, ?, 'scheduled', 0)`, id, step);
+      await deliver();
+      return sent[0];
+    };
+    const path = `/visibility/emails/${template_key}`;
+    const original = await send();
+    const builtIn = (await admin('GET', path)).body.data;
+    expect(builtIn.source).toBe('built-in');
+
+    await admin('PUT', path, { subject: 'First edit', html: '<p>First</p>' });
+    await admin('PUT', path, { subject: 'Second edit for {{email}}', html: '<p>Second</p>' });
+    const edited = await send();
+    expect(edited.subject).toBe('Second edit for sam@example.com');
+    expect(edited.htmlContent).toContain('<p>Second</p>');
+    expect(edited.htmlContent).toContain('/unsubscribe?email=');
+    expect(edited.sender).toEqual({ name: 'Alex from AXEO', email: 'product@clodo.dev' });
+    expect((await admin('GET', path)).body.data.earlier.map((version: any) => version.subject)).toEqual(['First edit']);
+
+    expect((await admin('DELETE', path)).body.data.source).toBe('built-in');
+    const restored = await send();
+    expect(restored.subject).toBe(original.subject);
+    expect(restored.htmlContent.replace(/sam%40[^"]*/g, '')).toBe(original.htmlContent.replace(/sam%40[^"]*/g, ''));
+  });
+
+  it('can be previewed, every one of them', async () => {
+    const { emails } = (await admin('GET', '/visibility/emails')).body.data;
+    expect(emails).toHaveLength(21);
+    for (const { key } of emails) {
+      const preview = await admin('POST', `/visibility/emails/${key}/preview`, {});
+      expect(preview.status, key).toBe(200);
+      expect(preview.body.data.subject, key).toBeTruthy();
+      expect(preview.body.data.html, key).not.toContain('{{');
+    }
+  });
+});

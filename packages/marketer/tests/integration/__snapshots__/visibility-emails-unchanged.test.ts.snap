@@ -1,0 +1,869 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`emails Visibility sends > match the recorded copy > affiliate-commission 1`] = `
+{
+  "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "5",
+  },
+  "htmlContent": [
+    "<div style="font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px;">",
+    "<h2 style="color: #1a1a1a;">You earned a commission! 🎉</h2>",
+    "<p>Great news!</p>",
+    "<p>A user you referred just made a purchase. Here are the details:</p>",
+    "<table style="width: 100%; border-collapse: collapse; margin: 16px 0;">",
+    "<tr><td style="padding: 8px; border-bottom: 1px solid #eee;"><strong>Plan</strong></td><td style="padding: 8px; border-bottom: 1px solid #eee;">trial</td></tr>",
+    "<tr><td style="padding: 8px; border-bottom: 1px solid #eee;"><strong>Sale Amount</strong></td><td style="padding: 8px; border-bottom: 1px solid #eee;">$20.00</td></tr>",
+    "<tr><td style="padding: 8px; border-bottom: 1px solid #eee;"><strong>Your Commission</strong></td><td style="padding: 8px; border-bottom: 1px solid #eee;">$4.00</td></tr>",
+    "<tr><td style="padding: 8px;"><strong>Total Earnings</strong></td><td style="padding: 8px;">$40.00</td></tr>",
+    "</table>",
+    "<p><a href="https://visibility.clodo.dev/affiliate/portal?utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=affiliate-commission" style="display: inline-block; background: #059669; color: #fff; padding: 12px 24px; text-decoration: none; border-radius: 6px;">View Your Dashboard →</a></p>",
+    "<p style="margin-top: 24px; color: #666;">— The AXEO Affiliate Program</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "You earned a commission!",
+  "tags": [
+    "send:5",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:affiliate-commission",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > audit-followup-step1 1`] = `
+{
+  "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "19",
+  },
+  "htmlContent": [
+    "<div style="font-family: sans-serif;">",
+    "<p>Hi Sam,</p>",
+    "<p>You ran an audit on example.com - here's what we found. Your visibility score is 62/100 (Grade C), which puts you about average - there's clear upside.</p>",
+    "<p>Here's the breakdown:</p>",
+    "<p>• Score: 62/100 (Grade C)<br>",
+    "• 11 things working well<br>",
+    "• 7 areas to improve</p>",
+    "<p><a href="https://visibility.clodo.dev/audit?url=example.com&utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=audit-followup-step1">See your full audit report →</a></p>",
+    "<p>If any of this is useful and you'd like to dig deeper, just reply — happy to walk through it.</p>",
+    "<p>— Alex from AXEO</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "Your example.com audit results - 62/100",
+  "tags": [
+    "send:19",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:audit-followup-step1",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > audit-followup-step2 1`] = `
+{
+  "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "20",
+  },
+  "htmlContent": [
+    "<div style="font-family: sans-serif;">",
+    "<p>Hi Sam,</p>",
+    "<p>I pulled out the single biggest improvement from your example.com audit - it's something you could fix this week.</p>",
+    "<p>The issue: Slow pages<br>",
+    "What to do: Compress images<br>",
+    "Expected impact: 15-25% improvement in search visibility within 4-6 weeks</p>",
+    "<p>This is the kind of thing that takes 15–30 minutes to fix but moves the needle more than most SEO advice out there.</p>",
+    "<p><a href="https://visibility.clodo.dev/audit?url=example.com&utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=audit-followup-step2">Review your full results →</a></p>",
+    "<p>— Alex from AXEO</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "The #1 thing I'd fix on example.com right now",
+  "tags": [
+    "send:20",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:audit-followup-step2",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > audit-followup-step3 1`] = `
+{
+  "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "21",
+  },
+  "htmlContent": [
+    "<div style="font-family: sans-serif;">",
+    "<p>Hi Sam,</p>",
+    "<p>Just wanted to make sure your example.com audit results didn't get lost in the shuffle.</p>",
+    "<p>Quick recap:</p>",
+    "<p>• example.com scored 62/100 (Grade C)<br>",
+    "• 7 improvement opportunities<br>",
+    "• Top priority: Slow pages</p>",
+    "<p><a href="https://visibility.clodo.dev/audit?url=example.com&utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=audit-followup-step3">Your audit results are still here →</a></p>",
+    "<p>No more follow-ups from me on this. If you ever want a second look, the audit is free anytime.</p>",
+    "<p>— Alex from AXEO</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "Last note on your example.com audit",
+  "tags": [
+    "send:21",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:audit-followup-step3",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > cold-outreach-step1 1`] = `
+{
+  "headers": {
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "16",
+  },
+  "htmlContent": [
+    "<div style="font-family: sans-serif;">",
+    "<p>Hey Sam,</p>",
+    "<p>I took a look at example.com - a few things stood out that I thought were worth sharing.</p>",
+    "<p>The short version:</p>",
+    "<p>• Score: 62/100 (Grade C)<br>",
+    "• 11 things working well<br>",
+    "• 7 things that could be improved<br>",
+    "• Audited pages: /, /about (+1 more)</p>",
+    "<p>We audited 3 pages: /, /about (+1 more).</p>",
+    "<p style="background:#f8fafc;border-left:3px solid #3b82f6;padding:10px 14px;margin:14px 0;border-radius:4px;"><strong>Fix it once</strong> &mdash; And keep it fixed</p>",
+    "<p>Full breakdown is here if you want to take a look: https://visibility.clodo.dev/audit?url=example.com</p>",
+    "<p>No obligation — I just thought it might be useful.</p>",
+    "<p style="font-size:12px;color:#999">I found example.com on a public directory. I won't send more than 3 emails about this.</p>",
+    "<p>— Alex from AXEO</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "Fix it once — for example.com",
+  "tags": [
+    "send:16",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:cold-outreach-step1",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > cold-outreach-step2 1`] = `
+{
+  "headers": {
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "17",
+  },
+  "htmlContent": [
+    "<div style="font-family: sans-serif;">",
+    "<p>Hey Sam,</p>",
+    "<p>Not sure if you saw my last note. There was one finding for example.com I thought was worth highlighting.</p>",
+    "<p>The issue: Slow pages<br>",
+    "What to do: Compress images<br>",
+    "Why it matters: 15-25% improvement in search visibility within 4-6 weeks</p>",
+    "<p>We audited 3 pages: /, /about (+1 more).</p>",
+    "<p>Sites in gardening that fix this tend to see a noticeable bump in search impressions within a few weeks.</p>",
+    "<p style="background:#f8fafc;border-left:3px solid #3b82f6;padding:10px 14px;margin:14px 0;border-radius:4px;"><strong>Fix it once</strong> &mdash; And keep it fixed</p>",
+    "<p>Here's the full breakdown if you want it: https://visibility.clodo.dev/audit?url=example.com</p>",
+    "<p style="font-size:12px;color:#999">Not interested? <a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #94a3b8;">Unsubscribe</a></p>",
+    "<p>— Alex from AXEO</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "One thing about example.com I wanted to flag",
+  "tags": [
+    "send:17",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:cold-outreach-step2",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > cold-outreach-step3 1`] = `
+{
+  "headers": {
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "18",
+  },
+  "htmlContent": [
+    "<div style="font-family: sans-serif;">",
+    "<p>Hey Sam,</p>",
+    "<p>This is my last note about example.com - I promise.</p>",
+    "<p>Quick recap for example.com:</p>",
+    "<p>• Visibility score: 62/100 (Grade C)<br>",
+    "• 7 improvement opportunities<br>",
+    "• Tech detected: WordPress, Cloudflare<br>",
+    "• Audited pages: /, /about (+1 more)</p>",
+    "<p>We audited 3 pages: /, /about (+1 more).</p>",
+    "<p>Your competitors in gardening may already be working on theirs.</p>",
+    "<p style="background:#f8fafc;border-left:3px solid #3b82f6;padding:10px 14px;margin:14px 0;border-radius:4px;"><strong>Fix it once</strong> &mdash; And keep it fixed</p>",
+    "<p>Full details: https://visibility.clodo.dev/audit?url=example.com</p>",
+    "<p>Either way, I hope this was useful. No more emails from me on this.</p>",
+    "<p>— Alex from AXEO</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "Wrapping up on example.com",
+  "tags": [
+    "send:18",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:cold-outreach-step3",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > onboarding-day1 1`] = `
+{
+  "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "2",
+  },
+  "htmlContent": [
+    "<div style="font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px;">",
+    "<h2 style="color: #1a1a1a;">Set up your first site in 2 minutes ⏱️</h2>",
+    "<p>Hi there,</p>",
+    "<p>If you haven't picked a site to analyze yet:</p>",
+    "<ol>",
+    "<li>Open <a href="https://visibility.clodo.dev/my?utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=onboarding-day1">your dashboard</a></li>",
+    "<li>Sign in with the Google account you use for Search Console</li>",
+    "<li>Pick your site from the list</li>",
+    "</ol>",
+    "<p>Don't see your site? It needs to be verified in Google Search Console first.</p>",
+    "<p style="margin-top: 24px; color: #666;">— The AXEO Team</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "Day 1: Set up your first site in 2 minutes",
+  "tags": [
+    "send:2",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:onboarding-day1",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > onboarding-day3 1`] = `
+{
+  "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "3",
+  },
+  "htmlContent": [
+    "<div style="font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px;">",
+    "<h2 style="color: #1a1a1a;">Your first insights are ready 📊</h2>",
+    "<p>Hi there,</p>",
+    "<p>By now, Visibility has been analyzing your site for a few days. Check your dashboard for:</p>",
+    "<ul>",
+    "<li>Your <strong>SEO Health Score</strong></li>",
+    "<li><strong>Top opportunities</strong> — pages with quick-win potential</li>",
+    "<li><strong>Action items</strong> — prioritized fixes for maximum impact</li>",
+    "</ul>",
+    "<p><a href="https://visibility.clodo.dev/my?utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=onboarding-day3" style="display: inline-block; background: #2563eb; color: #fff; padding: 12px 24px; text-decoration: none; border-radius: 6px;">See Your Insights →</a></p>",
+    "<p style="margin-top: 24px; color: #666;">— The AXEO Team</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "Day 3: Your first insights are ready",
+  "tags": [
+    "send:3",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:onboarding-day3",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > onboarding-day7 1`] = `
+{
+  "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "4",
+  },
+  "htmlContent": [
+    "<div style="font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px;">",
+    "<h2 style="color: #1a1a1a;">Pro tips from power users 💡</h2>",
+    "<p>Hi there,</p>",
+    "<p>You've been using Visibility for a week! Here are tips from our top users:</p>",
+    "<ul>",
+    "<li><strong>Set up weekly reports</strong> — Track your progress automatically</li>",
+    "<li><strong>Use the AI assistant</strong> — Ask it about any metric for deeper analysis</li>",
+    "<li><strong>Share reports</strong> — Send SEO snapshots to your team or clients</li>",
+    "</ul>",
+    "<p>Questions? Just reply to this email — we read every message.</p>",
+    "<p style="margin-top: 24px; color: #666;">— The AXEO Team</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "Day 7: Pro tips from power users",
+  "tags": [
+    "send:4",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:onboarding-day7",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > onboarding-welcome 1`] = `
+{
+  "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "1",
+  },
+  "htmlContent": [
+    "<div style="font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px;">",
+    "<h2 style="color: #1a1a1a;">Welcome to Visibility! 🚀</h2>",
+    "<p>Hi there,</p>",
+    "<p>Your free trial is active. Here's how to get the most out of Visibility:</p>",
+    "<ol>",
+    "<li><strong>Pick your site</strong> — Open your dashboard and choose the site to analyze</li>",
+    "<li><strong>See your real data</strong> — It comes straight from your Google Search Console</li>",
+    "<li><strong>Check your Pulse</strong> — Your SEO health score updates daily</li>",
+    "</ol>",
+    "<p><a href="https://visibility.clodo.dev/my?utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=onboarding-welcome" style="display: inline-block; background: #2563eb; color: #fff; padding: 12px 24px; text-decoration: none; border-radius: 6px;">Open Your Dashboard →</a></p>",
+    "<p style="margin-top: 24px; color: #666;">— The AXEO Team</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "Welcome to Visibility! Here's your quick-start guide",
+  "tags": [
+    "send:1",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:onboarding-welcome",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > share-conversion-owner 1`] = `
+{
+  "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "15",
+  },
+  "htmlContent": [
+    "<div style="font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px;">",
+    "<h2 style="color: #1a1a1a;">Someone you shared with just signed up! 🎉</h2>",
+    "<p>Hi there,</p>",
+    "<p>Great news — a person who viewed your shared insights (link <code>tok_1</code>) has created a Visibility account.</p>",
+    "<p>Your share stats:</p>",
+    "<table style="width: 100%; border-collapse: collapse; margin: 16px 0;">",
+    "<tr><td style="padding: 8px; border-bottom: 1px solid #eee;"><strong>Total Shares</strong></td><td style="padding: 8px; border-bottom: 1px solid #eee;">3</td></tr>",
+    "<tr><td style="padding: 8px; border-bottom: 1px solid #eee;"><strong>Total Conversions</strong></td><td style="padding: 8px; border-bottom: 1px solid #eee;">1</td></tr>",
+    "</table>",
+    "<p>Keep sharing your insights — every conversion strengthens your network.</p>",
+    "<p><a href="https://visibility.clodo.dev/my?utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=share-conversion-owner" style="display: inline-block; background: #059669; color: #fff; padding: 12px 24px; text-decoration: none; border-radius: 6px;">View Your Dashboard →</a></p>",
+    "<p style="margin-top: 24px; color: #666;">— The AXEO Team</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "Someone you shared with just signed up!",
+  "tags": [
+    "send:15",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:share-conversion-owner",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > share-cta-dropout 1`] = `
+{
+  "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "14",
+  },
+  "htmlContent": [
+    "<div style="font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px;">",
+    "<h2 style="color: #1a1a1a;">Still interested? Pick up where you left off 📊</h2>",
+    "<p>Hi there,</p>",
+    "<p>You recently explored an SEO insights report and clicked to learn more, but didn't finish signing up.</p>",
+    "<p>Here's what you'll unlock with a free Visibility account:</p>",
+    "<ul>",
+    "<li><strong>Real-time SEO Pulse</strong> — Daily health score for your site</li>",
+    "<li><strong>AI-powered recommendations</strong> — Prioritized fixes for maximum impact</li>",
+    "<li><strong>Google Search Console integration</strong> — All your data in one dashboard</li>",
+    "</ul>",
+    "<p><a href="https://visibility.clodo.dev/my?utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=share-cta-dropout" style="display: inline-block; background: #2563eb; color: #fff; padding: 12px 24px; text-decoration: none; border-radius: 6px;">Create Your Free Account →</a></p>",
+    "<p style="font-size: 14px; color: #888;">You received this because you interacted with a shared Visibility report.</p>",
+    "<p style="margin-top: 24px; color: #666;">— The AXEO Team</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "Still interested? Pick up where you left off",
+  "tags": [
+    "send:14",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:share-cta-dropout",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > share-engaged-owner 1`] = `
+{
+  "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "13",
+  },
+  "htmlContent": [
+    "<div style="font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px;">",
+    "<h2 style="color: #1a1a1a;">Someone is exploring your shared insights 🔍</h2>",
+    "<p>Hi there,</p>",
+    "<p>A visitor just spent <strong>140 seconds</strong> reviewing the SEO data you shared via your link <code>tok_1</code>.</p>",
+    "<p>That level of engagement means they're genuinely interested. Here's what you can do:</p>",
+    "<ul>",
+    "<li><strong>Follow up directly</strong> — They're already warm on the value of your insights</li>",
+    "<li><strong>Share more data</strong> — Create a new share link with additional scopes</li>",
+    "<li><strong>Invite them</strong> — If they sign up, you both benefit from shared analytics</li>",
+    "</ul>",
+    "<p><a href="https://visibility.clodo.dev/my?utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=share-engaged-owner" style="display: inline-block; background: #2563eb; color: #fff; padding: 12px 24px; text-decoration: none; border-radius: 6px;">Manage Your Shares →</a></p>",
+    "<p style="margin-top: 24px; color: #666;">— The AXEO Team</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "Someone is exploring your shared insights",
+  "tags": [
+    "send:13",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:share-engaged-owner",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > welcome-day1 1`] = `
+{
+  "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "7",
+  },
+  "htmlContent": [
+    "<div style="font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px;">",
+    "<h2 style="color: #1a1a1a;">Your first SEO check ✅</h2>",
+    "<p>Hi there,</p>",
+    "<p>Have you connected your first site yet? It only takes a minute:</p>",
+    "<p><a href="https://visibility.clodo.dev/my?utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=welcome-day1" style="display: inline-block; background: #2563eb; color: #fff; padding: 12px 24px; text-decoration: none; border-radius: 6px;">Connect a Site →</a></p>",
+    "<p>Once connected, you'll get daily insights on your search performance.</p>",
+    "<p style="margin-top: 24px; color: #666;">— The AXEO Team</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "Day 1: Your first SEO check",
+  "tags": [
+    "send:7",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:welcome-day1",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > welcome-day3 1`] = `
+{
+  "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "8",
+  },
+  "htmlContent": [
+    "<div style="font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px;">",
+    "<h2 style="color: #1a1a1a;">Tips that top users love 🌟</h2>",
+    "<p>Hi there,</p>",
+    "<p>Our most successful users do these 3 things:</p>",
+    "<ol>",
+    "<li><strong>Check their Pulse daily</strong> — Even a 1-minute glance keeps you ahead</li>",
+    "<li><strong>Act on the top recommendation</strong> — Our AI prioritizes what matters most</li>",
+    "<li><strong>Share reports with their team</strong> — Alignment drives results</li>",
+    "</ol>",
+    "<p>Ready to try the pro features? <a href="https://visibility.clodo.dev/pricing?utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=welcome-day3">See our plans →</a></p>",
+    "<p style="margin-top: 24px; color: #666;">— The AXEO Team</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "Day 3: Tips that top users love",
+  "tags": [
+    "send:8",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:welcome-day3",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > welcome-signup 1`] = `
+{
+  "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "6",
+  },
+  "htmlContent": [
+    "<div style="font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px;">",
+    "<h2 style="color: #1a1a1a;">Welcome to Visibility 👋</h2>",
+    "<p>Hi there,</p>",
+    "<p>Thanks for signing up! Visibility gives you real-time insights into your search engine performance.</p>",
+    "<p>Here's what you can do right now:</p>",
+    "<ol>",
+    "<li><strong>Connect your Google Search Console</strong></li>",
+    "<li><strong>Check your SEO Pulse</strong> — your site's health score</li>",
+    "<li><strong>Explore AI-powered insights</strong></li>",
+    "</ol>",
+    "<p><a href="https://visibility.clodo.dev/my?utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=welcome-signup" style="display: inline-block; background: #2563eb; color: #fff; padding: 12px 24px; text-decoration: none; border-radius: 6px;">Get Started →</a></p>",
+    "<p style="margin-top: 24px; color: #666;">— The AXEO Team</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "Welcome to Visibility — let's get started",
+  "tags": [
+    "send:6",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:welcome-signup",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > winback-day1 1`] = `
+{
+  "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "9",
+  },
+  "htmlContent": [
+    "<div style="font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px;">",
+    "<h2 style="color: #1a1a1a;">We miss you 👋</h2>",
+    "<p>Hi there,</p>",
+    "<p>We noticed your Visibility subscription has ended. Here's what's new since you left:</p>",
+    "<ul>",
+    "<li>New AI-powered content recommendations</li>",
+    "<li>Improved keyword tracking accuracy</li>",
+    "<li>Faster dashboard loading</li>",
+    "</ul>",
+    "<p><a href="https://visibility.clodo.dev/pricing?utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=winback-day1" style="display: inline-block; background: #2563eb; color: #fff; padding: 12px 24px; text-decoration: none; border-radius: 6px;">Reactivate Your Account →</a></p>",
+    "<p style="margin-top: 24px; color: #666;">— The AXEO Team</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "We miss you — here's what's new",
+  "tags": [
+    "send:9",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:winback-day1",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > winback-day3 1`] = `
+{
+  "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "10",
+  },
+  "htmlContent": [
+    "<div style="font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px;">",
+    "<h2 style="color: #1a1a1a;">Your SEO data is waiting 📈</h2>",
+    "<p>Hi there,</p>",
+    "<p>Your historical SEO data is still in our system. Reactivate to pick up right where you left off — no setup needed.</p>",
+    "<p><a href="https://visibility.clodo.dev/pricing?utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=winback-day3" style="display: inline-block; background: #2563eb; color: #fff; padding: 12px 24px; text-decoration: none; border-radius: 6px;">Come Back →</a></p>",
+    "<p style="margin-top: 24px; color: #666;">— The AXEO Team</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "Your SEO data is waiting",
+  "tags": [
+    "send:10",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:winback-day3",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > winback-day7 1`] = `
+{
+  "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "11",
+  },
+  "htmlContent": [
+    "<div style="font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px;">",
+    "<h2 style="color: #1a1a1a;">20% off to come back 🎁</h2>",
+    "<p>Hi there,</p>",
+    "<p>We'd love to have you back. Use code <strong>COMEBACK20</strong> for 20% off any plan.</p>",
+    "<p><a href="https://visibility.clodo.dev/pricing?promo=COMEBACK20&utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=winback-day7" style="display: inline-block; background: #059669; color: #fff; padding: 12px 24px; text-decoration: none; border-radius: 6px;">Claim 20% Off →</a></p>",
+    "<p style="font-size: 14px; color: #888;">Offer valid for 7 days.</p>",
+    "<p style="margin-top: 24px; color: #666;">— The AXEO Team</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "Last chance: 20% off to come back",
+  "tags": [
+    "send:11",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:winback-day7",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;
+
+exports[`emails Visibility sends > match the recorded copy > winback-day14 1`] = `
+{
+  "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
+    "X-VM-Send-Id": "12",
+  },
+  "htmlContent": [
+    "<div style="font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px;">",
+    "<h2 style="color: #1a1a1a;">Final reminder — your data expires soon ⏳</h2>",
+    "<p>Hi there,</p>",
+    "<p>Your historical SEO data will be archived in 14 days. After that, you'll need to start fresh.</p>",
+    "<p>Reactivate now to keep your data and continue tracking your progress.</p>",
+    "<p><a href="https://visibility.clodo.dev/pricing?promo=COMEBACK20&utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=winback-day14" style="display: inline-block; background: #dc2626; color: #fff; padding: 12px 24px; text-decoration: none; border-radius: 6px;">Reactivate Now →</a></p>",
+    "<p style="margin-top: 24px; color: #666;">— The AXEO Team</p>",
+    "<p style="font-size: 14px; color: #888;; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="https://visibility.clodo.dev/unsubscribe?email=sam%40example.com" style="color: #888;">Unsubscribe from these emails</a></p>",
+    "</div>",
+  ],
+  "sender": {
+    "email": "product@clodo.dev",
+    "name": "Alex from AXEO",
+  },
+  "subject": "Final reminder — your data expires soon",
+  "tags": [
+    "send:12",
+    "msg:00000000-0000-4000-8000-000000000000",
+    "tpl:winback-day14",
+  ],
+  "to": [
+    {
+      "email": "sam@example.com",
+    },
+  ],
+  "url": "https://api.brevo.com/v3/smtp/email",
+}
+`;

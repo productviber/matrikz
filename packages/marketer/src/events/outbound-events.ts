@@ -28,6 +28,7 @@ import { execute } from '../lib/db';
 import { storeProspectChannels, executeWithoutEmail } from '../lib/channel-orchestrator';
 import { isSuppressed } from '../lib/suppression';
 import { emitTelemetryEvent } from '../lib/telemetry';
+import { DEFAULT_BRAND } from '../lib/brands';
 
 /**
  * Handle outbound.prospect_discovered event.
@@ -190,7 +191,7 @@ export async function handleProspectEnriched(
 
         // Look up active campaign slug for attempt tracking
         const activeCampaign = await env.DB.prepare(
-          `SELECT slug FROM outbound_campaigns WHERE status = 'active' ORDER BY created_at DESC LIMIT 1`
+          `SELECT slug FROM outbound_campaigns WHERE status = 'active' AND brand = '${DEFAULT_BRAND}' ORDER BY created_at DESC LIMIT 1`
         ).first<{ slug: string }>();
 
         const result = await executeWithoutEmail(env, domain, context, activeCampaign?.slug ?? 'default');

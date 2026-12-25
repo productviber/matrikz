@@ -1,4 +1,5 @@
 import type { Env } from '../../types';
+import type { EmailSender } from '../brands';
 import { APP_URLS, CONTENT_TYPE_JSON, EMAIL_CONFIG } from '../../constants';
 
 interface SendWithProviderOptions {
@@ -13,6 +14,8 @@ interface SendWithProviderOptions {
   messageId?: string;
   /** Template key used — also threaded as a Brevo tag for segment-level analysis. */
   templateKey?: string;
+  /** Who the email is from. Defaults to FROM_NAME / FROM_EMAIL. */
+  sender?: EmailSender;
 }
 
 export interface ProviderSendResult {
@@ -54,11 +57,12 @@ async function sendViaBrevo(
   const unsubUrl = APP_URLS.UNSUBSCRIBE(to);
 
   const payload: Record<string, unknown> = {
-    sender: { name: env.FROM_NAME, email: env.FROM_EMAIL },
+    sender: { name: options?.sender?.name ?? env.FROM_NAME, email: options?.sender?.email ?? env.FROM_EMAIL },
     to: [{ email: to }],
     subject,
     htmlContent: html,
   };
+  if (options?.sender?.replyTo) payload.replyTo = { email: options.sender.replyTo };
 
   // Correlator tags (Brevo echoes the first tag back in `payload.tag` on every webhook event).
   // We always include the send id first so the webhook can match by integer lookup.
@@ -144,7 +148,8 @@ async function sendViaSendGrid(
     },
     body: JSON.stringify({
       personalizations: [{ to: [{ email: to }] }],
-      from: { email: env.FROM_EMAIL, name: env.FROM_NAME },
+      from: { email: options?.sender?.email ?? env.FROM_EMAIL, name: options?.sender?.name ?? env.FROM_NAME },
+      reply_to: options?.sender?.replyTo ? { email: options.sender.replyTo } : undefined,
       subject,
       content: [{ type: EMAIL_CONFIG.SENDGRID_CONTENT_TYPE, value: html }],
       headers,

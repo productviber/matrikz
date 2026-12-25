@@ -178,7 +178,9 @@ import {
   handleGovernanceEnforcementStatus,
   handleGovernanceModeOverride,
   handleGovernanceExecutionSlo,
+  handleBrandsAdmin,
 } from './routes/admin';
+import { handleBrandEvent } from './events/brand-events';
 import { handleGdprExport, handleGdprDelete, handleUnsubscribe, handleUnsubscribePage } from './routes/gdpr';
 import { handleBrevoWebhook, handleBrevoInbound } from './routes/webhooks';
 import { handleSkripOutcomeWebhook } from './routes/webhooks-skrip';
@@ -207,9 +209,11 @@ import {
   ensureSystemAccess,
   ensureWebhookAccess,
   ensureUserAccess,
+  ensureBrandAccess,
   auditDeniedAdminAttempt,
   detectAgenticTokenMisuse,
   auditAgenticAccess,
+  BRAND_EVENTS_PATH,
 } from './lib/access';
 import { resolveRouteLane } from './lib/route-lanes';
 import { processDueEmails } from './lib/email';
@@ -269,7 +273,8 @@ export default {
             : lane === 'agentic' ? ensureAgenticAccess(request, env)
               : lane === 'system' ? ensureSystemAccess(request, env, source)
                 : lane === 'webhook' ? ensureWebhookAccess(request, env)
-                  : await ensureUserAccess(request, env);
+                  : lane === 'brand' ? await ensureBrandAccess(request, env)
+                    : await ensureUserAccess(request, env);
 
         if (!decision.ok) {
           await auditDeniedAdminAttempt(env, request, decision);
@@ -284,6 +289,10 @@ export default {
 
       if (method === 'POST' && path === '/events') {
         return routeEvent(request, env, ctx);
+      }
+      const brandEvents = method === 'POST' ? BRAND_EVENTS_PATH.exec(path) : null;
+      if (brandEvents) {
+        return handleBrandEvent(request, env, brandEvents[1]);
       }
 
       // ── Closed-loop dispatch ingress / operator metrics ──
@@ -472,6 +481,9 @@ export default {
       }
       if (method === 'POST' && path === '/api/admin/emails/process') {
         return handleProcessEmails(request, env);
+      }
+      if (path === '/api/admin/brands' || path.startsWith('/api/admin/brands/')) {
+        return handleBrandsAdmin(request, env);
       }
       if (method === 'GET' && path === '/api/admin/contacts') {
         return handleListContacts(request, env);

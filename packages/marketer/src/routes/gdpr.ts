@@ -54,11 +54,12 @@ export async function handleGdprExport(
   }
 
   try {
-    const [notes, payouts, shareLeads, shareOwnerStats] = await Promise.all([
+    const [notes, payouts, shareLeads, shareOwnerStats, brandContacts] = await Promise.all([
       query(env.DB, `SELECT * FROM affiliate_notes WHERE affiliate_code = ? ORDER BY created_at DESC`, [code]),
       query(env.DB, `SELECT * FROM payout_items WHERE affiliate_code = ? ORDER BY created_at DESC`, [code]),
       query(env.DB, `SELECT * FROM share_leads WHERE owner_email = ? ORDER BY updated_at DESC`, [email]),
       query(env.DB, `SELECT * FROM share_owner_stats WHERE owner_email = ?`, [email]),
+      query(env.DB, `SELECT * FROM brand_contacts WHERE email = ?`, [email.toLowerCase()]),
     ]);
 
     // Application data lives in KV, not D1
@@ -77,6 +78,7 @@ export async function handleGdprExport(
       application,
       shareLeads,
       shareOwnerStats,
+      brandContacts,
       exportedAt: new Date().toISOString(),
     });
   } catch (err) {
@@ -128,6 +130,7 @@ export async function handleGdprDelete(
     // Delete share data for this user
     await execute(env.DB, `DELETE FROM share_leads WHERE owner_email = ?`, [email]);
     await execute(env.DB, `DELETE FROM share_owner_stats WHERE owner_email = ?`, [email]);
+    await execute(env.DB, `DELETE FROM brand_contacts WHERE email = ?`, [email.toLowerCase()]);
 
     // Wipe KV entries (affiliate + share owner)
     await Promise.all([
