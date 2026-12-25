@@ -302,6 +302,36 @@ describe('setting up a brand', () => {
     expect(on.body.missing).toEqual(['email "welcome"']);
   });
 
+  it('shows what was filled in apart from what stands in for a blank', async () => {
+    const { body } = await admin('POST', '', { slug: 'beeline', name: 'Beeline', homeUrl: 'https://beeline.test' });
+    expect(body.data.pricingUrl).toBe('https://beeline.test');
+    expect(body.data.settings).toMatchObject({ name: 'Beeline', homeUrl: 'https://beeline.test', pricingUrl: null, senderEmail: null });
+  });
+
+  it('lets a series made by mistake be deleted, but not one that is on or has been used', async () => {
+    const key = await setUpBeeline();
+    const [{ id }] = await db.all<{ id: number }>(`SELECT id FROM email_sequences WHERE brand = 'beeline'`);
+    const path = `/beeline/sequences/${id}`;
+    expect((await admin('DELETE', path)).status).toBe(400);
+
+    await admin('PUT', path, { active: false });
+    await admin('POST', '', { slug: 'other', name: 'Other' });
+    expect((await admin('DELETE', `/other/sequences/${id}`)).status).toBe(404);
+    expect((await admin('DELETE', `/visibility/sequences/${id}`)).status).toBe(400);
+
+    await admin('PUT', path, { active: true });
+    await sendEvent(key, 'user.signup', { email: 'sam@example.com' });
+    await admin('PUT', path, { active: false });
+    expect((await admin('DELETE', path)).status).toBe(400);
+    expect((await admin('GET', '/beeline/sequences')).body.data.sequences).toHaveLength(1);
+
+    const spare = await admin('POST', '/beeline/sequences', { name: 'Oops', event: 'user.signup', steps: [{ emailKey: 'oops', delayDays: 0 }] });
+    expect((await admin('DELETE', `/beeline/sequences/${spare.body.data.id}`)).status).toBe(200);
+    expect((await admin('GET', '/beeline/sequences')).body.data.sequences.map((sequence: any) => sequence.name)).toEqual(['Welcome']);
+    expect(await db.all(`SELECT id FROM email_steps WHERE sequence_id = ?`, spare.body.data.id)).toEqual([]);
+    expect((await admin('GET', '/beeline/emails/welcome')).status).toBe(200);
+  });
+
   it('refuses settings and wording that would misbehave', async () => {
     await setUpBeeline();
     const bad: Array<[string, string, unknown]> = [
@@ -322,6 +352,25 @@ describe('setting up a brand', () => {
       expect((await admin(method, path, body)).status, `${method} ${path} ${JSON.stringify(body)}`).toBe(400);
     }
     expect((await call('GET', '/api/admin/brands')).status).toBe(401);
+  });
+
+  it('can be followed in the list of sent emails', async () => {
+    const key = await setUpBeeline();
+    await sendEvent(key, 'user.signup', { email: 'sam@example.com', firstName: 'Sam' });
+    await db.run(`INSERT INTO email_sends (contact_email, sequence_id, step_id, status, scheduled_at)
+      SELECT 'ana@example.com', sequence_id, id, 'scheduled', 0 FROM email_steps WHERE template_key = 'welcome-signup'`);
+    const list = async (query: string) =>
+      (await call('GET', `/api/admin/emails/sends${query}`, undefined, { Authorization: 'Bearer admin-token' })).body.data.sends
+        .map((send: any) => send.contact_email).sort();
+
+    expect(await list('')).toEqual(['ana@example.com', 'sam@example.com']);
+    expect(await list('?brand=beeline')).toEqual(['sam@example.com']);
+    expect(await list('?brand=beeline&status=sent')).toEqual([]);
+    expect(await list('?brand=visibility&status=scheduled')).toEqual(['ana@example.com']);
+  });
+
+  it('gives the address its app should report to', async () => {
+    expect((await admin('GET', '')).body.data.origin).toBe(new URL(makeRequest('GET', '/').url).origin);
   });
 
   it('previews and test-sends without touching the queue', async () => {
@@ -367,6 +416,18 @@ describe("editing Visibility's emails", () => {
     const restored = await send();
     expect(restored.subject).toBe(original.subject);
     expect(restored.htmlContent.replace(/sam%40[^"]*/g, '')).toBe(original.htmlContent.replace(/sam%40[^"]*/g, ''));
+  });
+
+  it('says when a subject is being tried out, or has been set by hand', async () => {
+    const read = async (key: string) => (await admin('GET', `/visibility/emails/${key}`)).body.data;
+    expect(await read('welcome-signup')).toMatchObject({ subjectEdited: false, subjectVaries: false, hasBuiltIn: true });
+    expect(await read('cold-outreach-step1')).toMatchObject({ subjectEdited: false, subjectVaries: true });
+
+    // Changing only the text leaves the subjects being tried out alone.
+    await admin('PUT', '/visibility/emails/cold-outreach-step1', { html: '<p>New text</p>' });
+    expect(await read('cold-outreach-step1')).toMatchObject({ source: 'edited', subjectEdited: false, subjectVaries: true });
+    await admin('PUT', '/visibility/emails/cold-outreach-step1', { subject: 'Mine', html: '<p>New text</p>' });
+    expect(await read('cold-outreach-step1')).toMatchObject({ subject: 'Mine', subjectEdited: true, subjectVaries: false });
   });
 
   it('can be previewed, every one of them', async () => {

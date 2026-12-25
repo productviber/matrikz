@@ -34,6 +34,7 @@ export async function handleListEmailSends(
 ): Promise<Response> {
   const url = new URL(request.url);
   const status = url.searchParams.get('status');
+  const brand = url.searchParams.get('brand');
   const limit = parsePositiveIntParam(
     url.searchParams.get('limit'),
     PAGINATION.DEFAULT_PAGE_SIZE,
@@ -54,10 +55,16 @@ export async function handleListEmailSends(
      JOIN email_sequences seq ON es.sequence_id = seq.id`;
   const params: unknown[] = [];
 
+  const filters: string[] = [];
   if (status) {
-    sql += ` WHERE es.status = ?`;
+    filters.push('es.status = ?');
     params.push(status);
   }
+  if (brand) {
+    filters.push('seq.brand = ?');
+    params.push(brand);
+  }
+  if (filters.length > 0) sql += ` WHERE ${filters.join(' AND ')}`;
 
   sql += ` ORDER BY es.created_at DESC LIMIT ?`;
   params.push(limit);

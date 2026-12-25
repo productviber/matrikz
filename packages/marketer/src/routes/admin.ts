@@ -15,3 +15,4 @@ export * from './admin/skrip';
 export * from './admin/agentic';
 export * from './admin/governance';
 export { handleBrandsAdmin } from './admin/brands';
+export { handleBrandsScreen } from './admin/brands-screen';
