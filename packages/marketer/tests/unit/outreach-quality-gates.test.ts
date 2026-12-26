@@ -8,6 +8,7 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { cleanCompanyName, isDoNotContactAddress, KV_PREFIX } from '../../src/constants';
+import { ALL_FRAMING_TIERS, selectColdSubjectPool } from '../../src/lib/email/framing';
 import { fillSubjectVariant, prepareTemplateContext } from '../../src/lib/email/context';
 import { visibilityEmailGaps, processDueEmails } from '../../src/lib/email';
 import { createMockEnv, type MockEnv } from '../helpers';
@@ -192,5 +193,29 @@ describe('an address that has only ever bounced', () => {
     const inserts = env.DB._queries.filter((q: { sql: string }) => /INSERT OR IGNORE INTO suppression_list/i.test(q.sql));
     expect(inserts).toHaveLength(1);
     expect(inserts[0].params).toContain('hard_bounce');
+  });
+});
+
+// ─── Figures in subject lines ───────────────────────────────────────────────
+
+describe('cold subject pools', () => {
+  const COLD_STEPS = ['cold-outreach-step1', 'cold-outreach-step2', 'cold-outreach-step3'];
+
+  it('never states a count out of a denominator the audit does not fix', () => {
+    // '{{passCount}}/8 strong' read as "13/8 strong": the audit runs a variable
+    // number of checks and passCount reaches 14 in the recorded prospects.
+    // auditScore is the exception — it is a percentage and /100 is its range.
+    for (const tier of ALL_FRAMING_TIERS) {
+      for (const step of COLD_STEPS) {
+        const pool = selectColdSubjectPool(step, tier);
+        expect(pool, `no pool for ${tier}/${step}`).toBeDefined();
+        for (const subject of pool ?? []) {
+          const fractions = subject.match(/\{\{(\w+)\}\}\s*\/\s*\d+/g) ?? [];
+          for (const fraction of fractions) {
+            expect(fraction, `${tier}/${step}: ${subject}`).toMatch(/\{\{auditScore\}\}\s*\/\s*100/);
+          }
+        }
+      }
+    }
   });
 });

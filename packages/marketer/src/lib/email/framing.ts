@@ -65,7 +65,10 @@ export function resolveFramingTier(score: number | null | undefined): FramingTie
 const COLD_SUBJECTS_BY_TIER: Record<FramingTier, Record<string, string[]>> = {
     good: {
         'cold-outreach-step1': [
-            '{{companyName}} - {{passCount}}/8 strong, one area to push further',
+            // No denominator: the audit runs a variable number of checks and
+            // passCount reaches 14, so '{{passCount}}/8' said "13/8 strong" to
+            // 1,572 of the 3,965 prospects whose score was recorded.
+            '{{companyName}} - {{passCount}} things already strong, one area to push further',
             '{{domain}} scored {{auditScore}}/100 - the upside from here',
             '{{companyName}} is doing most things right - where to level up',
         ],

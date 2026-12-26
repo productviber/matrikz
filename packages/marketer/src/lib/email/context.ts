@@ -186,17 +186,60 @@ function applyCapabilityHook(processed: Record<string, unknown>): void {
     : '';
 }
 
+/** Plumbing a crawler follows but nobody would call a page of their site. */
+const NON_PAGE_PREFIXES = [
+  '/cdn-cgi/', '/_next/', '/_nuxt/', '/_astro/', '/static/', '/assets/',
+  '/wp-content/', '/wp-includes/', '/wp-json/', '/feed/', '/comments/feed',
+];
+
+/** Named files that are configuration or a feed rather than a page. */
+const NON_PAGE_FILES = new Set([
+  '/robots.txt', '/sitemap.xml', '/sitemap_index.xml', '/site.webmanifest',
+  '/manifest.json', '/favicon.ico', '/rss.xml', '/feed', '/feed.xml', '/atom.xml',
+]);
+
+/** What a page is served as. Anything else with an extension is an asset. */
+const PAGE_EXTENSIONS = new Set(['html', 'htm', 'php', 'asp', 'aspx', 'jsp', 'shtml']);
+
+/**
+ * A path from the audit sweep, or null if it is not a page worth naming.
+ *
+ * The sweep returns whatever it followed, fonts and manifests included, so
+ * emails went out reading "We audited 3 pages: /, /_next/static/media/
+ * ....woff2". Telling someone we audited their font file is worse than saying
+ * nothing, and when everything here is filtered out the caller falls back to
+ * naming no pages at all.
+ */
 function normalizeAuditedPagePath(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const raw = value.trim();
   if (!raw) return null;
-  if (raw.startsWith('/')) return raw;
-  try {
-    const u = new URL(raw);
-    return u.pathname && u.pathname.length > 0 ? u.pathname : '/';
-  } catch {
-    return null;
+
+  let path: string;
+  if (raw.startsWith('/')) {
+    path = raw;
+  } else {
+    try {
+      const u = new URL(raw);
+      path = u.pathname && u.pathname.length > 0 ? u.pathname : '/';
+    } catch {
+      return null;
+    }
   }
+
+  // Drop the query and fragment: '/pricing?ref=nav' is the pricing page.
+  path = path.split('?')[0].split('#')[0];
+  if (!path.startsWith('/')) return null;
+
+  const lower = path.toLowerCase();
+  if (NON_PAGE_FILES.has(lower.replace(/\/$/, '') || '/')) return null;
+  if (NON_PAGE_PREFIXES.some(prefix => lower.startsWith(prefix))) return null;
+
+  const lastSegment = lower.split('/').pop() ?? '';
+  const dot = lastSegment.lastIndexOf('.');
+  if (dot > 0 && !PAGE_EXTENSIONS.has(lastSegment.slice(dot + 1))) return null;
+
+  return path;
 }
 
 function applyAuditedPages(processed: Record<string, unknown>): void {

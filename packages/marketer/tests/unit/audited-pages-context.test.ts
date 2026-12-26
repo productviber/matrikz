@@ -41,3 +41,46 @@ describe('prepareTemplateContext audited pages fields', () => {
         expect(result.auditedPagesHeadline).toBe('');
     });
 });
+
+// ─── Assets the sweep followed but nobody calls a page ──────────────────────
+
+describe('non-page paths', () => {
+  const pagesFor = (auditedPages: string[]) =>
+    prepareTemplateContext({ domain: 'acme.com', auditedPages }, 'cold-outreach-step1').auditedPages;
+
+  const summaryFor = (auditedPages: string[]) =>
+    prepareTemplateContext({ domain: 'acme.com', auditedPages }, 'cold-outreach-step1').auditedPagesHeadline;
+
+  it('drops fonts, stylesheets and scripts', () => {
+    expect(pagesFor(['/', '/_next/static/media/a1b2.woff2', '/assets/app.css', '/static/main.js']))
+      .toEqual(['/']);
+  });
+
+  it('drops manifests, feeds and robots.txt', () => {
+    expect(pagesFor(['/', '/site.webmanifest', '/robots.txt', '/sitemap.xml', '/feed/', '/rss.xml']))
+      .toEqual(['/']);
+  });
+
+  it('drops the email-protection path Cloudflare injects', () => {
+    expect(pagesFor(['/', '/cdn-cgi/l/email-protection'])).toEqual(['/']);
+  });
+
+  it('keeps real pages, with and without a page extension', () => {
+    expect(pagesFor(['/pricing', '/about.html', '/contact.php', '/blog/']))
+      .toEqual(['/pricing', '/about.html', '/contact.php', '/blog/']);
+  });
+
+  it('keeps a page with a dot in a directory above it', () => {
+    expect(pagesFor(['/v1.2/changelog'])).toEqual(['/v1.2/changelog']);
+  });
+
+  it('strips the query and fragment rather than dropping the page', () => {
+    expect(pagesFor(['/pricing?ref=nav#plans'])).toEqual(['/pricing']);
+  });
+
+  it('names no pages when every path was an asset', () => {
+    // Better to claim nothing than to tell someone we audited their font file.
+    expect(summaryFor(['/favicon.ico', '/assets/app.css'])).toBe('');
+    expect(pagesFor(['/favicon.ico', '/assets/app.css'])).toEqual(['/']);
+  });
+});
