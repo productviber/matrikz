@@ -12,7 +12,41 @@ import {
   type FramingTier,
 } from './framing';
 
-const GREETING_PREFIXES = ['Hi', 'Hey', 'Hello', 'Hi there', 'Good morning'];
+/** Greetings that read correctly before a first name: "Hi there Sam," does not. */
+const GREETING_PREFIXES_NAMED = ['Hi', 'Hey', 'Hello', 'Good morning'];
+const GREETING_PREFIXES = [...GREETING_PREFIXES_NAMED, 'Hi there'];
+
+function pickGreetingPrefix(hasName: boolean): string {
+  const pool = hasName ? GREETING_PREFIXES_NAMED : GREETING_PREFIXES;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+/** Key on the prepared context holding the placeholders a chosen subject had no value for. */
+export const MISSING_SUBJECT_KEYS = '_missingSubjectKeys';
+
+/**
+ * Fill a subject variant, recording every placeholder that had no value.
+ *
+ * A hole in a subject is the visible kind: "Avec is losing visibility on
+ * fixable issues" went out 874 times because an absent value rendered as an
+ * empty string. Zero is a real value and stays; undefined, null and blank are
+ * reported so the caller can hold the send.
+ */
+export function fillSubjectVariant(
+  variant: string,
+  values: Record<string, unknown>,
+): { subject: string; missing: string[] } {
+  const missing = new Set<string>();
+  const subject = variant.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
+    const value = values[key];
+    if (value === undefined || value === null || String(value).trim() === '') {
+      missing.add(key);
+      return '';
+    }
+    return String(value);
+  });
+  return { subject, missing: [...missing] };
+}
 
 const CLOSING_LINES = [
   'Best,',
@@ -175,15 +209,25 @@ function applyAuditedPages(processed: Record<string, unknown>): void {
     if (normalized.length >= 5) break;
   }
 
-  const effective = normalized.length > 0 ? normalized : ['/'];
-  const top = effective.slice(0, 2);
-  const extra = Math.max(0, effective.length - top.length);
+  // No page list reached us. "We audited 1 page: /." names nothing and reads as
+  // a fault, so say what we can and drop the claim about which pages.
+  if (normalized.length === 0) {
+    processed.auditedPages = ['/'];
+    processed.auditedPagesCount = 1;
+    processed.auditedPagesSummary = 'your home page';
+    processed.auditedPagesHeadline = '';
+    return;
+  }
+
+  const label = (path: string) => (path === '/' ? 'your home page' : path);
+  const top = normalized.slice(0, 2).map(label);
+  const extra = Math.max(0, normalized.length - top.length);
   const summary = `${top.join(', ')}${extra > 0 ? ` (+${extra} more)` : ''}`;
 
-  processed.auditedPages = effective;
-  processed.auditedPagesCount = effective.length;
+  processed.auditedPages = normalized;
+  processed.auditedPagesCount = normalized.length;
   processed.auditedPagesSummary = summary;
-  processed.auditedPagesHeadline = `We audited ${effective.length} page${effective.length === 1 ? '' : 's'}: ${summary}.`;
+  processed.auditedPagesHeadline = `We audited ${normalized.length} page${normalized.length === 1 ? '' : 's'}: ${summary}.`;
 }
 
 export function prepareTemplateContext(
@@ -199,11 +243,9 @@ export function prepareTemplateContext(
   processed.domainEncoded = encodeURIComponent(domain);
 
   const contactName = processed.contactName as string | null;
-  const prefix = GREETING_PREFIXES[Math.floor(Math.random() * GREETING_PREFIXES.length)];
-  processed.contactNameGreeting = contactName
-    ? ` ${contactName.split(' ')[0]}`
-    : '';
-  processed.greetingPrefix = prefix;
+  const firstName = typeof contactName === 'string' ? contactName.trim().split(' ')[0] : '';
+  processed.contactNameGreeting = firstName ? ` ${firstName}` : '';
+  processed.greetingPrefix = pickGreetingPrefix(firstName.length > 0);
 
   const angles = processed.angles as Array<{ type: string; hook: string; detail: string }> | undefined;
   if (angles && angles.length > 0) {
@@ -278,11 +320,9 @@ export function prepareTemplateContext(
     const selectedIdx = forcedSubjectIdx !== null && forcedSubjectIdx >= 0 && forcedSubjectIdx < variants.length
       ? forcedSubjectIdx
       : pickWeightedIndex(variants.length, subjectWeights);
-    const selectedSubject = variants[selectedIdx];
-    processed.variantSubject = selectedSubject.replace(/\{\{(\w+)\}\}/g, (_, key) => {
-      const val = processed[key];
-      return val !== undefined ? String(val) : '';
-    });
+    const filled = fillSubjectVariant(variants[selectedIdx], processed);
+    processed.variantSubject = filled.subject;
+    processed[MISSING_SUBJECT_KEYS] = filled.missing;
     processed._subjectVariantIdx = selectedIdx;
     processed._subjectPoolSize = variants.length;
     processed._subjectWeightsKey = rawWeightsKey;
@@ -406,10 +446,9 @@ export function prepareWarmTemplateContext(
     const idx = forcedSubjectIdx !== null && forcedSubjectIdx >= 0 && forcedSubjectIdx < subjects.length
       ? forcedSubjectIdx
       : pickWeightedIndex(subjects.length, subjectWeights);
-    processed.variantSubject = subjects[idx].replace(/\{\{(\w+)\}\}/g, (_, key) => {
-      const val = processed[key];
-      return val !== undefined ? String(val) : '';
-    });
+    const filled = fillSubjectVariant(subjects[idx], processed);
+    processed.variantSubject = filled.subject;
+    processed[MISSING_SUBJECT_KEYS] = filled.missing;
     processed._subjectVariantIdx = idx;
     processed._subjectPoolSize = subjects.length;
     processed._subjectWeightsKey = warmSubjectWeightsKey;

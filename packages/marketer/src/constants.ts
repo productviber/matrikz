@@ -1087,6 +1087,59 @@ export function isPersonalEmail(email: string): boolean {
   return PERSONAL_EMAIL_DOMAINS.has(domain);
 }
 
+/**
+ * Addresses that belong to a function, not a person - never enroll in cold outreach.
+ *
+ * These are guesses, not contacts. Of the 3,681 addresses emailed up to December
+ * 2026, 3,122 were one of these and 36 looked like a named person; `hello@` alone
+ * was 2,056 addresses and 3,434 of the 4,011 bounces. The ones that do exist are
+ * shared inboxes, which is why nine months of sending produced no replies.
+ *
+ * `privacy@`, `legal@`, `abuse@` and `security@` are worse than useless: they are
+ * where a recipient reports unsolicited mail.
+ */
+export const ROLE_EMAIL_LOCALPARTS: ReadonlySet<string> = new Set([
+  'hello', 'hi', 'hey', 'info', 'information', 'contact', 'contactus', 'enquiry',
+  'enquiries', 'inquiry', 'inquiries', 'support', 'help', 'helpdesk', 'service',
+  'customerservice', 'care', 'team', 'office', 'admin', 'administrator',
+  'webmaster', 'postmaster', 'hostmaster', 'sysadmin', 'root',
+  'sales', 'marketing', 'press', 'media', 'pr', 'partners', 'partnerships',
+  'billing', 'accounts', 'accounting', 'finance', 'invoice', 'invoices',
+  'careers', 'jobs', 'recruitment', 'hr', 'apply',
+  'privacy', 'legal', 'compliance', 'dpo', 'gdpr', 'abuse', 'security',
+  'noreply', 'no-reply', 'donotreply', 'do-not-reply', 'mailer-daemon', 'bounce',
+  'newsletter', 'subscribe', 'unsubscribe', 'feedback', 'general', 'mail', 'email',
+]);
+
+/**
+ * Check whether an address is a role account rather than a person.
+ * Handles plus-addressing (`hello+tag@`) and separators (`contact.us@`).
+ */
+export function isRoleEmail(email: string): boolean {
+  const local = email.split('@')[0]?.toLowerCase().split('+')[0]?.trim();
+  if (!local) return false;
+  if (ROLE_EMAIL_LOCALPARTS.has(local)) return true;
+  return ROLE_EMAIL_LOCALPARTS.has(local.replace(/[.\-_]/g, ''));
+}
+
+/**
+ * The company name as email copy will say it, or null to fall back to the domain.
+ *
+ * Discovery hands over whatever it scraped, and page text came through as the
+ * name: 565 subjects went out reading "focuses on content - closing the loop"
+ * and "focuses on page not found is losing visibility on  fixable issues".
+ * A company name is a name, not a sentence.
+ */
+export function cleanCompanyName(value: unknown): string | null {
+  const name = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
+  if (!name || name.length > 60) return null;
+  if (name.split(' ').length > 5) return null;
+  if (/^(focuses?|specialis|specializ|offers?|provides?|helps?|page not found|home|untitled|welcome|index|404)\b/i.test(name)) {
+    return null;
+  }
+  return name;
+}
+
 export const COMPLIANCE = {
   /** Max cold emails per sequence (CAN-SPAM best practice). */
   MAX_SEQUENCE_STEPS: 3,

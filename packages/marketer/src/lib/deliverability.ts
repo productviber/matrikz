@@ -37,8 +37,45 @@ export async function loadDailyDeliverability(env: Env, dateKey: string): Promis
   const fromD1 = normalize(row);
   if (Object.values(fromD1).some((count) => count > 0)) return fromD1;
 
+  // The rollup above is written by the telemetry path, which was not recording:
+  // it held two rows while the real bounce rate sat at 37% for nine months, so
+  // the auto-pause brake never had a number to act on. email_sends is the record
+  // of what happened to each email, so fall back to it before giving up.
+  const fromSends = normalize(await loadFromSends(env, dateKey));
+  if (Object.values(fromSends).some((count) => count > 0)) return fromSends;
+
   const raw = await env.KV_MARKETING.get(`${KV_PREFIX.OUTBOUND_DELIVERABILITY}${dateKey}`);
   return normalize(raw ? JSON.parse(raw) as Partial<DailyDeliverability> : null);
+}
+
+/**
+ * Outcomes for the emails sent on one UTC day, counted from the sends themselves.
+ *
+ * A complaint is not stamped on the send row, so it is counted from the
+ * suppression record the complaint writes.
+ */
+async function loadFromSends(env: Env, dateKey: string): Promise<Partial<DailyDeliverability> | null> {
+  try {
+    return await queryOne<Partial<DailyDeliverability>>(
+      env.DB,
+      `SELECT
+         SUM(delivered_at IS NOT NULL)   AS delivered,
+         SUM(bounced_at   IS NOT NULL)   AS bounced,
+         SUM(opened_at    IS NOT NULL)   AS opened,
+         SUM(clicked_at   IS NOT NULL)   AS clicked,
+         SUM(replied_at   IS NOT NULL)   AS replied,
+         (SELECT COUNT(*) FROM suppression_list
+           WHERE reason = 'spam_complaint'
+             AND strftime('%Y-%m-%d', created_at, 'unixepoch') = ?) AS complained
+       FROM email_sends
+      WHERE status = 'sent'
+        AND strftime('%Y-%m-%d', sent_at, 'unixepoch') = ?`,
+      [dateKey, dateKey],
+    );
+  } catch (err) {
+    console.warn(`[Deliverability] Send-history read failed for ${dateKey}: ${err instanceof Error ? err.message : err}`);
+    return null;
+  }
 }
 
 function normalize(value: Partial<DailyDeliverability> | null): DailyDeliverability {

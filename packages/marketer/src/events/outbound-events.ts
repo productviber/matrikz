@@ -21,7 +21,7 @@
  */
 
 import type { Env, OutboundProspectDiscoveredData, OutboundProspectEnrichedData, ContactForm, SocialHandles } from '../types';
-import { CONTACT_STATUS, CONTACT_SOURCE, EVENT_TYPES, KV_PREFIX, SKRIP_CONFIG, TTL, isPersonalEmail } from '../constants';
+import { CONTACT_STATUS, CONTACT_SOURCE, EVENT_TYPES, KV_PREFIX, SKRIP_CONFIG, TTL, cleanCompanyName, isPersonalEmail, isRoleEmail } from '../constants';
 import { upsertContact } from '../lib/crm';
 import { enrollInSequences } from '../lib/email';
 import { execute } from '../lib/db';
@@ -37,12 +37,14 @@ import { DEFAULT_BRAND } from '../lib/brands';
  * If the prospect has a qualified email (non-personal domain), enrolls
  * them in the cold outreach sequence.
  */
+
 export async function handleProspectDiscovered(
   env: Env,
   data: OutboundProspectDiscoveredData,
   timestamp: string
 ): Promise<void> {
-  const { prospectId, domain, companyName, contactEmail, contactName, contactTitle, source, score } = data;
+  const { prospectId, domain, companyName: rawCompanyName, contactEmail, contactName, contactTitle, source, score } = data;
+  const companyName = cleanCompanyName(rawCompanyName);
 
   console.log(
     `[Outbound] Prospect discovered: ${domain} (score=${score}, source=${source}, email=${contactEmail ? 'yes' : 'no'})`
@@ -57,6 +59,14 @@ export async function handleProspectDiscovered(
   // Block personal email domains (CAN-SPAM compliance, low quality)
   if (isPersonalEmail(contactEmail)) {
     console.log(`[Outbound] Personal email domain — skipping ${contactEmail}`);
+    return;
+  }
+
+  // A role account is a guess at an address, not a contact. Most do not exist,
+  // which is where the 37% bounce rate came from, and the ones that do are
+  // shared inboxes that produced no reply in nine months of sending.
+  if (isRoleEmail(contactEmail)) {
+    console.log(`[Outbound] Role address — skipping ${contactEmail}`);
     return;
   }
 
@@ -154,12 +164,13 @@ export async function handleProspectEnriched(
   timestamp: string
 ): Promise<void> {
   const {
-    prospectId, domain, companyName, contactEmail,
+    prospectId, domain, companyName: rawCompanyName, contactEmail,
     contactName, source, score, auditScore, auditGrade,
     issueCount, passCount, techStack,
     primaryTopic, angles, auditedPages, wordCount, reportUrl,
     contactForms, socialHandles, capabilityHook,
   } = data;
+  const companyName = cleanCompanyName(rawCompanyName);
 
   console.log(
     `[Outbound] Prospect enriched: ${domain} (auditScore=${auditScore}, grade=${auditGrade}, angles=${angles?.length ?? 0}, capability=${capabilityHook?.id ?? 'none'})`
@@ -223,6 +234,14 @@ export async function handleProspectEnriched(
   // Block personal email domains (CAN-SPAM compliance, low quality)
   if (isPersonalEmail(contactEmail)) {
     console.log(`[Outbound] Personal email domain — skipping ${contactEmail}`);
+    return;
+  }
+
+  // A role account is a guess at an address, not a contact. Most do not exist,
+  // which is where the 37% bounce rate came from, and the ones that do are
+  // shared inboxes that produced no reply in nine months of sending.
+  if (isRoleEmail(contactEmail)) {
+    console.log(`[Outbound] Role address — skipping ${contactEmail}`);
     return;
   }
 

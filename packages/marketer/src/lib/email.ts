@@ -16,11 +16,12 @@ import {
   CRON_EMAIL_TIME_BUDGET_MS,
   EVENT_TYPES,
   SKRIP_CONFIG,
+  cleanCompanyName,
 } from '../constants';
 import { query, queryOne, execute, now } from './db';
 import { runWithConcurrency } from './concurrency';
 import { isUnsubscribed } from '../routes/gdpr';
-import { isSuppressed } from './suppression';
+import { addSuppression, hasBounced, isSuppressed } from './suppression';
 import { loadDailyDeliverability } from './deliverability';
 import { executeSecondaryChannels } from './channel-orchestrator';
 import { getSubjectAllActiveChannels } from './growth/context';
@@ -33,6 +34,7 @@ import {
 import {
   prepareTemplateContext as prepareTemplateContextV2,
   prepareWarmTemplateContext,
+  MISSING_SUBJECT_KEYS,
 } from './email/context';
 import { interpolate, renderTemplate } from './email/renderer';
 import { brandPlaceholders, cleanSubject, composeBrandEmail } from './email/brand-email';
@@ -388,6 +390,42 @@ type DueSend = EmailSendRow & {
 };
 
 /** Works out Visibility's subject and template values, including A/B variants and AI personalisation. */
+/**
+ * Values a cold email's copy states as fact, so an absent one leaves a hole in a
+ * sentence: "Avec is losing visibility on  fixable issues". Zero is a real value
+ * and passes. Optional blocks (capability hook, audited pages) are not listed.
+ */
+const COLD_REQUIRED_CONTEXT = ['companyName', 'domain', 'auditScore', 'auditGrade', 'issueCount', 'passCount'] as const;
+
+/**
+ * Placeholders this email would send empty, or values it should not state.
+ * A non-empty result means the email must not go out as it stands.
+ */
+export function visibilityEmailGaps(
+  isColdOutreach: boolean,
+  context: Record<string, unknown>,
+): string[] {
+  const gaps = new Set<string>();
+
+  for (const key of (context[MISSING_SUBJECT_KEYS] as string[] | undefined) ?? []) {
+    gaps.add(key);
+  }
+
+  if (isColdOutreach) {
+    for (const key of COLD_REQUIRED_CONTEXT) {
+      const value = context[key];
+      if (value === undefined || value === null || String(value).trim() === '') gaps.add(key);
+    }
+    // Belt and braces: discovery is gated too, but a name can also arrive from
+    // a KV context stored before that gate existed.
+    if (context.companyName !== undefined && cleanCompanyName(context.companyName) === null) {
+      gaps.add('companyName');
+    }
+  }
+
+  return [...gaps];
+}
+
 async function composeVisibilityEmail(
   env: Env,
   send: DueSend,
@@ -395,7 +433,7 @@ async function composeVisibilityEmail(
   baseContext: Record<string, unknown>,
   campaignSlug: string,
   brand: Brand,
-): Promise<{ subject: string; context: Record<string, unknown> }> {
+): Promise<{ subject: string; context: Record<string, unknown>; missing: string[] }> {
   const variantWeights = await loadVariantWeights(env.KV_MARKETING, send.template_key);
   let context = isColdOutreach
     ? prepareTemplateContext(baseContext, send.template_key, variantWeights)
@@ -467,7 +505,9 @@ async function composeVisibilityEmail(
     delete context._bodyVariantIdx;
   }
 
-  return { subject, context };
+  // Collapses the double space an absent value used to leave behind. The gap
+  // check below is what stops the email; this only tidies what does go out.
+  return { subject: cleanSubject(subject), context, missing: visibilityEmailGaps(isColdOutreach, context) };
 }
 
 /**
@@ -628,6 +668,21 @@ async function processDueEmailsForBrand(
         return false;
       }
 
+      // An address that has already been refused does not start accepting mail
+      // because we tried again: 2,262 of the sends to date went to one that had
+      // bounced, and 2,248 bounced a second time. Suppress it and stop.
+      if (await hasBounced(env.DB, send.contact_email)) {
+        console.log(`[Email] Not sending ${send.id}: ${send.contact_email} has bounced before`);
+        await addSuppression(env.DB, send.contact_email, 'hard_bounce', 'admin', { via: 'prior_bounce_on_send' });
+        await execute(
+          env.DB,
+          `UPDATE email_sends SET status = '${EMAIL_STATUS.CANCELLED}', error = 'bounced_before'
+            WHERE contact_email = ? AND status = '${EMAIL_STATUS.SCHEDULED}'`,
+          [send.contact_email],
+        );
+        return false;
+      }
+
       const contextJson = await env.KV_MARKETING.get(`${KV_PREFIX.EMAIL_CONTEXT}${send.contact_email}:${send.sequence_id}`);
       let baseContext = contextJson ? JSON.parse(contextJson) as Record<string, unknown> : {};
       if (!brand.isDefault && !contextJson) {
@@ -661,8 +716,9 @@ async function processDueEmailsForBrand(
       let context = baseContext;
       let subject: string;
       let html: string | undefined;
+      let missing: string[];
       if (brand.isDefault) {
-        ({ context, subject } = await composeVisibilityEmail(env, send, isColdOutreach, baseContext, activeCampaignSlug, brand));
+        ({ context, subject, missing } = await composeVisibilityEmail(env, send, isColdOutreach, baseContext, activeCampaignSlug, brand));
       } else {
         const composed = composeBrandEmail(brand, {
           to: send.contact_email,
@@ -672,18 +728,22 @@ async function processDueEmailsForBrand(
           campaignSlug: activeCampaignSlug,
           context: baseContext,
         });
-        if (composed.missing.length > 0) {
-          // Not "failed", which the reputation report counts as a bounce.
-          const reason = `No value for ${composed.missing.map((key) => `{{${key}}}`).join(', ')}`;
-          console.error(`[Email] Not sending ${send.id} (${brand.slug}, ${send.template_key}): ${reason}`);
-          await execute(
-            env.DB,
-            `UPDATE email_sends SET status = '${EMAIL_STATUS.CANCELLED}', error = ? WHERE id = ?`,
-            [reason, send.id],
-          );
-          return false;
-        }
-        ({ subject, html } = composed);
+        ({ subject, html, missing } = composed);
+      }
+
+      // Every brand, Visibility included: an email with a hole in it does not go
+      // out. Until now this ran only for the other brands, so the 10,923 cold
+      // sends were never checked.
+      if (missing.length > 0) {
+        // Not "failed", which the reputation report counts as a bounce.
+        const reason = `No value for ${missing.map((key) => `{{${key}}}`).join(', ')}`;
+        console.error(`[Email] Not sending ${send.id} (${brand.slug}, ${send.template_key}): ${reason}`);
+        await execute(
+          env.DB,
+          `UPDATE email_sends SET status = '${EMAIL_STATUS.CANCELLED}', error = ? WHERE id = ?`,
+          [reason, send.id],
+        );
+        return false;
       }
 
       // Extract variant indices set by prepareTemplateContext / prepareWarmTemplateContext.
@@ -1051,9 +1111,11 @@ async function sendEmail(
     return { messageId: null, localMessageId: messageId };
   }
 
-  const isCold = brand.isDefault && templateKey.startsWith('cold-outreach-');
+  // Cold outreach used to skip List-Unsubscribe to read as a personal note. It
+  // is the one place it matters most: 421 people hunted for the footer link and
+  // the complaint rate is what decides whether any of this reaches an inbox.
+  // One-click opt-out now goes on every email.
   const providerResult = await sendWithProvider(env, to, subject, htmlBody, {
-    skipBulkHeaders: isCold,
     sendId,
     messageId,
     templateKey,

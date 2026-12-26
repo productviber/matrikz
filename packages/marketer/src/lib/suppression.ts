@@ -27,6 +27,24 @@ export async function isSuppressed(db: Env['DB'], email: string): Promise<boolea
 }
 
 /**
+ * Whether any email to this address has ever been refused.
+ *
+ * The suppression list is the decision; this is the evidence behind it, and it
+ * covers addresses that bounced while the provider's feedback was not being
+ * recorded. Reads the send history, which is the record of what happened.
+ */
+export async function hasBounced(db: Env['DB'], email: string): Promise<boolean> {
+  const row = await queryOne<{ id: number }>(
+    db,
+    `SELECT id FROM email_sends
+      WHERE contact_email = ? AND bounced_at IS NOT NULL
+      LIMIT 1`,
+    [email.trim().toLowerCase()],
+  );
+  return !!row;
+}
+
+/**
  * Add an email to the permanent suppression list.
  * Idempotent — silently ignores duplicates via INSERT OR IGNORE.
  */
