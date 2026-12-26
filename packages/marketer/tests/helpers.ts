@@ -209,6 +209,7 @@ export interface MockEnv {
   AI_ENGINE_TIMEOUT_MS?: string;
   INTERNAL_SECRET?: string;
   INTERNAL_SECRET_ROLLOVER?: string;
+  ANALYTICS_REPORT_SECRET?: string;
   GROWTH_AGENT_TIMEOUT_MS?: string;
   OUTCOME_FEEDBACK_URL?: string;
   GOVERNANCE_INGRESS_MODE?: string;

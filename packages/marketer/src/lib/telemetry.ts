@@ -450,13 +450,15 @@ async function sendAnalyticsEvent(
   payload: Record<string, unknown>,
   schemaVersion: string,
 ): Promise<{ ok: boolean; status: number }> {
+  // Analytics refuses any report without a secret it knows. INTERNAL_SECRET is shared
+  // with other workers and need not match there, so reports have one of their own.
+  const secret = env.ANALYTICS_REPORT_SECRET?.trim() || env.INTERNAL_SECRET;
   const response = await env.ANALYTICS.fetch(TELEMETRY.ANALYTICS_EVENT_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'x-schema-version': schemaVersion,
-      // Analytics refuses any report that lacks the secret the two workers share.
-      ...(env.INTERNAL_SECRET ? { 'x-internal-secret': env.INTERNAL_SECRET } : {}),
+      ...(secret ? { 'x-internal-secret': secret } : {}),
     },
     body: JSON.stringify(payload),
   });
