@@ -443,7 +443,9 @@
       results.unreported > 0 && !results.historyLoaded && historyNotice(results.unreported),
       known >= 50 && totals.refused / known > 0.05 && h('div', { class: 'notice' },
         `${share(totals.refused, known)} of emails did not arrive. Above 5%, mail services start to treat a sender as spam, so check the addresses before sending more.`),
-      results.series.map((series) => seriesResults(brand, series)));
+      results.series.map((series) => seriesResults(brand, series)),
+      // First load what Brevo knows, or there is little to copy.
+      results.copiedAt !== undefined && (results.historyLoaded || results.unreported === 0) && copilotCopy(results.copiedAt));
   }
 
   function historyNotice(unreported) {
@@ -473,6 +475,40 @@
     return h('div', { class: 'notice stack' },
       h('p', {}, `We don’t know yet what happened to ${count(unreported, 'of these emails', 'of these emails')}. Brevo may still have a record. Loading it sends nothing and changes no contacts.`),
       load, status);
+  }
+
+  /** The Copilot hears of new results by itself, but not of those from before that worked. */
+  function copilotCopy(copiedAt) {
+    const status = h('p', { role: 'status', hidden: true });
+    const copy = button(copiedAt ? 'Copy again' : 'Copy past results to the Copilot', async () => {
+      const mine = turn;
+      let cursor = null;
+      let people = 0;
+      let matched = 0;
+      status.hidden = false;
+      status.textContent = 'Copying…';
+      do {
+        let page;
+        try {
+          page = await request('POST', '/api/admin/emails/history/copy', { cursor });
+        } catch (error) {
+          status.textContent = `Stopped. Results of ${count(matched, 'person', 'people')} copied so far. Trying again is safe.`;
+          throw error;
+        }
+        cursor = page.cursor;
+        people += page.people;
+        matched += page.matched;
+        status.textContent = `${count(people, 'person', 'people')} checked. Keep this page open.`;
+      } while (cursor && mine === turn);
+      if (mine !== turn) return;
+      toast(`Copied the results of ${count(matched, 'person', 'people')}. The Copilot doesn’t have the other ${(people - matched).toLocaleString()}.`);
+      await render();
+    });
+    return h('section', { class: 'panel tight stack' },
+      h('p', { class: 'muted' }, copiedAt
+        ? `Past results were copied to the Copilot on ${new Date(copiedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}. New ones reach it by themselves.`
+        : 'The Copilot doesn’t know what became of earlier cold emails. Copying the results sends no email and changes no contacts.'),
+      h('div', {}, copy), status);
   }
 
   function seriesResults(brand, series) {
