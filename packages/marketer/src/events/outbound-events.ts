@@ -29,6 +29,7 @@ import { storeProspectChannels, executeWithoutEmail } from '../lib/channel-orche
 import { isSuppressed } from '../lib/suppression';
 import { emitTelemetryEvent } from '../lib/telemetry';
 import { DEFAULT_BRAND } from '../lib/brands';
+import { enrollForSiteFindings } from '../lib/site-findings';
 
 /**
  * Handle outbound.prospect_discovered event.
@@ -336,6 +337,11 @@ export async function handleProspectEnriched(
       capabilityHook?.id ?? null,
     );
     console.log(`[Outbound] Enrolled enriched prospect ${contactEmail} in ${enrolledSteps} cold outreach step(s)`);
+  }
+
+  if (score >= 40) {
+    const scheduled = await enrollForSiteFindings(env, data, timestamp);
+    if (scheduled > 0) console.log(`[Outbound] Scheduled the site findings email for ${contactEmail}`);
   }
 
   // ── 4. Store detected channels in D1 for orchestration ──

@@ -30,6 +30,7 @@
     'user.converted': 'When someone becomes a customer',
     'user.churned': 'When someone cancels',
     'outbound.prospect_discovered': 'When a new prospect is found (cold email)',
+    'outbound.site_findings': 'When we find something to fix on a prospect’s home page (cold email)',
     'affiliate.conversion': 'When an affiliate earns a commission',
     'share.engaged': 'When someone reads a shared report',
     'share.cta_clicked': 'When someone clicks through from a shared report',

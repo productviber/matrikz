@@ -22,6 +22,7 @@ import { batch, execute, now, query, queryOne } from '../../lib/db';
 import { prepareTemplateContext, prepareWarmTemplateContext } from '../../lib/email/context';
 import { brandPlaceholders, cleanSubject, composeBrandEmail, placeholdersNeedingValues } from '../../lib/email/brand-email';
 import { sendWithProvider } from '../../lib/email/provider';
+import { SITE_FINDINGS_TEMPLATE, siteFindingsValues } from '../../lib/email/site-findings';
 import { builtInTemplate, findBrokenPlaceholder, interpolate, renderTemplate } from '../../lib/email/renderer';
 import { badRequest, created, json, notFound, ok } from '../../lib/response';
 import { sha256Hex } from '../../lib/skrip/signing';
@@ -451,7 +452,7 @@ async function readEmail(env: Env, row: BrandRow, key: string): Promise<Response
     subject: live?.subject ?? (builtIn ? await stepSubject(env, row.slug, key) : null),
     subjectEdited: Boolean(live?.subject),
     // Some of Visibility's emails try out several subjects. Setting one ends that.
-    subjectVaries: Boolean(builtIn && !live?.subject && visibilityValues(key, SAMPLE_VALUES).variantSubject),
+    subjectVaries: Boolean(builtIn && !live?.subject && visibilityValues(env, toBrand(env, row), key, SAMPLE_VALUES).variantSubject),
     html,
     hasBuiltIn: builtIn !== null,
     placeholders: [...Object.keys(brandPlaceholders(toBrand(env, row), '')), 'unsubscribe'],
@@ -506,7 +507,15 @@ const SAMPLE_VALUES = {
   auditScore: 62, auditGrade: 'C', issueCount: 7, passCount: 11,
 };
 
-function visibilityValues(key: string, context: Record<string, unknown>): Record<string, unknown> {
+function visibilityValues(env: Env, brand: Brand, key: string, context: Record<string, unknown>): Record<string, unknown> {
+  if (key === SITE_FINDINGS_TEMPLATE) {
+    const sample = siteFindingsValues(
+      { siteFindings: [{ id: 'no_description' }, { id: 'no_share_picture' }], checkedAt: new Date().toISOString(), ...context },
+      { senderName: brand.sender?.name, postalAddress: env.POSTAL_ADDRESS || '[postal address]', now: now() },
+    );
+    if ('problem' in sample) throw new InputError(sample.problem);
+    return { ...context, ...sample.values };
+  }
   return (key.startsWith('cold-outreach-') ? prepareTemplateContext : prepareWarmTemplateContext)(context, key);
 }
 
@@ -526,10 +535,10 @@ async function renderEmail(env: Env, row: BrandRow, key: string, body: Body) {
   if (!brand.isDefault) {
     return composeBrandEmail(brand, { to, subject: subject ?? '', html, templateKey: key, campaignSlug: 'preview', context });
   }
-  const prepared: Record<string, unknown> = { ...visibilityValues(key, context), ...brandPlaceholders(brand, to) };
-  const finalSubject = subject
-    ? cleanSubject(interpolate(subject, prepared))
-    : String(prepared.variantSubject ?? await stepSubject(env, DEFAULT_BRAND, key) ?? '');
+  const prepared: Record<string, unknown> = { ...visibilityValues(env, brand, key, context), ...brandPlaceholders(brand, to) };
+  const finalSubject = !subject && prepared.variantSubject
+    ? String(prepared.variantSubject)
+    : cleanSubject(interpolate(subject ?? await stepSubject(env, DEFAULT_BRAND, key) ?? '', prepared));
   return {
     subject: finalSubject,
     html: await renderTemplate(env, key, { ...prepared, subject: finalSubject, to, campaignSlug: 'preview' }, edited?.html ?? live?.html),
