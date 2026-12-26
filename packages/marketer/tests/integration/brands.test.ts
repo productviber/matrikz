@@ -624,3 +624,77 @@ describe('where a brand may put its unsubscribe page', () => {
     expect(api.headers.get('Content-Type')).toContain('application/json');
   });
 });
+
+describe('how many a brand may send in a day', () => {
+  /** Enrols `n` contacts on the live sequence, so n emails fall due at once. */
+  async function queue(key: string, n: number) {
+    for (let i = 0; i < n; i++) {
+      await sendEvent(key, 'user.signup', { email: `shop${i}@example.com` });
+    }
+  }
+
+  it('stops at the limit and leaves the rest scheduled', async () => {
+    const key = await setUpBeeline();
+    expect((await admin('PUT', '/beeline', { dailySendLimit: 3 })).status).toBe(200);
+    await queue(key, 8);
+
+    expect(await deliver()).toBe(3);
+    expect(sent).toHaveLength(3);
+
+    // The other five are untouched, not failed or cancelled.
+    const left = await db.all<{ status: string; n: number }>(
+      `SELECT status, COUNT(*) AS n FROM email_sends GROUP BY status`,
+    );
+    expect(left).toEqual(expect.arrayContaining([{ status: 'scheduled', n: 5 }, { status: 'sent', n: 3 }]));
+  });
+
+  it('counts what it already sent today, so a second run does not start over', async () => {
+    const key = await setUpBeeline();
+    expect((await admin('PUT', '/beeline', { dailySendLimit: 3 })).status).toBe(200);
+    await queue(key, 8);
+
+    expect(await deliver()).toBe(3);
+    expect(await deliver()).toBe(0);
+    expect(await deliver()).toBe(0);
+    expect(sent).toHaveLength(3);
+  });
+
+  it('sends the oldest first, so nothing queued is left behind for good', async () => {
+    const key = await setUpBeeline();
+    expect((await admin('PUT', '/beeline', { dailySendLimit: 2 })).status).toBe(200);
+    await queue(key, 5);
+    // Queued order, kept apart in time. Not deliver(), which flattens them to 0.
+    await db.run(`UPDATE email_sends SET scheduled_at = id WHERE status = 'scheduled'`);
+
+    await processDueEmails(env, 50, { force: true });
+    // Which two were picked, not what order they came back in: the warm path
+    // sends several at once, so completion order says nothing about selection.
+    expect(sent.map((e: any) => e.to[0].email).sort()).toEqual(['shop0@example.com', 'shop1@example.com']);
+
+    // And the ones left are the newer ones, so a later day works through them.
+    const waiting = await db.all<{ contact_email: string }>(
+      `SELECT contact_email FROM email_sends WHERE status = 'scheduled' ORDER BY scheduled_at`,
+    );
+    expect(waiting.map((r) => r.contact_email)).toEqual(['shop2@example.com', 'shop3@example.com', 'shop4@example.com']);
+  });
+
+  it('has no limit unless one is set, so a welcome email never waits', async () => {
+    const key = await setUpBeeline();
+    await queue(key, 8);
+    expect(await deliver()).toBe(8);
+  });
+
+  it('refuses a limit that is not a whole number of at least one', async () => {
+    await admin('POST', '', SETTINGS);
+    for (const bad of [0, -5, 2.5, 'lots', 100_001]) {
+      const refused = await admin('PUT', '/beeline', { dailySendLimit: bad });
+      expect(refused.status, `rejected ${bad}`).toBe(400);
+    }
+    expect((await admin('GET', '/beeline')).body.data.dailySendLimit).toBe(null);
+    // Null clears it; pausing, not a zero limit, is how a brand is stopped.
+    expect((await admin('PUT', '/beeline', { dailySendLimit: 500 })).status).toBe(200);
+    expect((await admin('GET', '/beeline')).body.data.dailySendLimit).toBe(500);
+    expect((await admin('PUT', '/beeline', { dailySendLimit: null })).status).toBe(200);
+    expect((await admin('GET', '/beeline')).body.data.dailySendLimit).toBe(null);
+  });
+});

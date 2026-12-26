@@ -43,3 +43,11 @@ worker_imports
 
 # Keep optional examples tracked if created later
 !**/.dev.vars.example
+
+# Exported contact data. Real addresses belonging to other people do not go in
+# version control: once pushed they are on every clone and in every fork, and a
+# deletion request cannot reach them. Keep an export outside the repo and point
+# the scripts at it with --file.
+**/outreach-drafts/*-data/
+**/*contacts*.json
+**/*contacts*.csv

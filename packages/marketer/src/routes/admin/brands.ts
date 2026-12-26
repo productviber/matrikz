@@ -94,7 +94,7 @@ async function readBody(request: Request): Promise<Body> {
 
 // ─── Brands ─────────────────────────────────────────────────────────────────
 
-const BRAND_FIELDS: Record<string, { column: keyof BrandRow; kind: 'text' | 'email' | 'url' }> = {
+const BRAND_FIELDS: Record<string, { column: keyof BrandRow; kind: 'text' | 'email' | 'url' | 'count' }> = {
   name: { column: 'name', kind: 'text' },
   senderName: { column: 'sender_name', kind: 'text' },
   senderEmail: { column: 'sender_email', kind: 'email' },
@@ -104,19 +104,33 @@ const BRAND_FIELDS: Record<string, { column: keyof BrandRow; kind: 'text' | 'ema
   appUrl: { column: 'app_url', kind: 'url' },
   pricingUrl: { column: 'pricing_url', kind: 'url' },
   unsubscribeBase: { column: 'unsubscribe_base', kind: 'url' },
+  dailySendLimit: { column: 'daily_send_limit', kind: 'count' },
 };
 
 /** Visibility's own emails have these written into them, so a setting would do nothing there. */
 const BUILT_INTO_VISIBILITY = ['signOff', 'homeUrl', 'appUrl', 'pricingUrl', 'unsubscribeBase'];
 
+/** Settings that are a number, not text, and so are read and stored as one. */
+const COUNT_MAX = 100_000;
+
 /** Reads the brand settings present in a request. null clears one. */
-function readBrandFields(env: Env, body: Body): Map<string, string | null> {
-  const values = new Map<string, string | null>();
+function readBrandFields(env: Env, body: Body): Map<string, string | number | null> {
+  const values = new Map<string, string | number | null>();
   for (const [field, { column, kind }] of Object.entries(BRAND_FIELDS)) {
     const value = body[field];
     if (value === undefined) continue;
     if (value === null && field !== 'name') {
       values.set(column, null);
+      continue;
+    }
+    // A limit of 0 would be indistinguishable from "no limit" once stored, so
+    // the way to stop a brand sending is to pause it, not to set 0 here.
+    if (kind === 'count') {
+      const count = typeof value === 'number' ? value : Number(String(value).trim());
+      if (!Number.isInteger(count) || count < 1 || count > COUNT_MAX) {
+        throw new InputError(`${field} must be a whole number of at least 1, up to ${COUNT_MAX}, or null for no limit`);
+      }
+      values.set(column, count);
       continue;
     }
     const text = typeof value === 'string' ? value.trim() : '';
@@ -243,6 +257,7 @@ async function describeBrand(env: Env, row: BrandRow) {
     appUrl: brand.appUrl || null,
     pricingUrl: brand.pricingUrl || null,
     unsubscribeBase: brand.unsubscribeBase,
+    dailySendLimit: brand.dailySendLimit,
     // As stored, before anything is filled in for a blank one.
     settings: Object.fromEntries(Object.entries(BRAND_FIELDS).map(([field, { column }]) => [field, row[column]])),
     hasEventKey: Boolean(row.event_token_hash),

@@ -61,6 +61,7 @@
     appUrl: ['App or dashboard', 'Leave blank to use the home page.'],
     pricingUrl: ['Pricing page', 'Leave blank to use the home page.'],
     unsubscribeBase: ['Unsubscribe page', 'The address serving the way out, best on the domain the emails come from. Blank uses visibility.clodo.dev, which in a brand’s email names a domain the reader has never dealt with. It must be a host this worker answers on — see its routes.'],
+    dailySendLimit: ['Emails a day', 'The most this brand sends in a day, counting every sequence. Blank means no limit, which suits mail one person is waiting for and not a send to thousands at once. Anything over it waits for the next day, oldest first.'],
     signOff: ['Sign-off', 'The last line of each email.'],
   };
   const LABELS = {

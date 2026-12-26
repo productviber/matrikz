@@ -35,6 +35,7 @@ export interface BrandRow {
   app_url: string | null;
   pricing_url: string | null;
   unsubscribe_base: string | null;
+  daily_send_limit: number | null;
   event_token_hash: string | null;
   paused_at: number | null;
   created_at: number;
@@ -59,6 +60,8 @@ export interface Brand {
   pricingUrl: string;
   /** Origin serving this brand's unsubscribe page. Falls back to Visibility's. */
   unsubscribeBase: string;
+  /** Most emails a day, counting every sequence. Null: no limit. */
+  dailySendLimit: number | null;
 }
 
 /** Rows written before brands existed have no value, and belong to Visibility. */
@@ -83,6 +86,7 @@ export function toBrand(env: Env, row: Partial<BrandRow>): Brand {
     pricingUrl: row.pricing_url ?? (isDefault ? APP_URLS.PRICING : homeUrl),
     // Visibility's own page, until a brand says where its own one is.
     unsubscribeBase: row.unsubscribe_base ?? BASE_URL,
+    dailySendLimit: typeof row.daily_send_limit === 'number' && row.daily_send_limit > 0 ? row.daily_send_limit : null,
   };
 }
 

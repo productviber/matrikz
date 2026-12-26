@@ -57,6 +57,11 @@ import type { WarmupStep } from './warmup';
 import { createAiEngineClient } from './ai-engine/client';
 
 const WARM_EMAIL_CONCURRENCY = 4;
+
+/** Midnight UTC before `epochSeconds`, in the seconds sent_at is stored in. */
+function startOfUtcDay(epochSeconds: number): number {
+  return Math.floor(epochSeconds / 86_400) * 86_400;
+}
 const CAMPAIGN_CHANNELS = ['email', 'push', 'whatsapp', 'sms', 'telegram', 'contact_form'] as const;
 
 /**
@@ -1049,7 +1054,30 @@ async function processDueEmailsForBrand(
     }
   }
 
-  await runWithConcurrency(warmSends, WARM_EMAIL_CONCURRENCY, async (send) => {
+  // Everything that is not cold outreach has been sent as fast as the cron could
+  // push it, which is right for one person waiting on a welcome email and wrong
+  // for a brand telling thousands of businesses something at once. A brand with
+  // a daily limit stops at it. The count covers every email the brand has sent
+  // today, cold included, so the limit is a ceiling on the brand and not on one
+  // path through it; what is over the limit stays scheduled, oldest first, and
+  // goes out on a later day.
+  let warmDue = warmSends;
+  if (brand.dailySendLimit !== null && warmSends.length > 0) {
+    const today = await queryOne<{ n: number }>(
+      env.DB,
+      `SELECT COUNT(*) AS n FROM email_sends es
+       JOIN email_sequences seq ON es.sequence_id = seq.id
+       WHERE seq.brand = ? AND es.status = '${EMAIL_STATUS.SENT}' AND es.sent_at >= ?`,
+      [brand.slug, startOfUtcDay(currentTime)],
+    );
+    const remaining = Math.max(0, brand.dailySendLimit - (today?.n ?? 0));
+    if (remaining < warmSends.length) {
+      console.log(`[Email] ${brand.slug} daily limit ${brand.dailySendLimit}: sending ${remaining} of ${warmSends.length} due, rest stays scheduled`);
+      warmDue = warmSends.slice(0, remaining);
+    }
+  }
+
+  await runWithConcurrency(warmDue, WARM_EMAIL_CONCURRENCY, async (send) => {
     const sent = await processSingleSend(send, false);
     if (sent) sentCount++;
   });
