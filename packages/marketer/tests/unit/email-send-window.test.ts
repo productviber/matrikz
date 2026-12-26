@@ -61,7 +61,13 @@ describe('processDueEmails cold sends', () => {
   }
 
   it('sends to an Australian prospect on their Monday morning', async () => {
-    const r = await run({ domain: 'example.com.au', companyName: 'Example', auditScore: 60, issueCount: 5 });
+    // Everything cold-outreach-step2 states, so the send is held back only by
+    // the window if at all.
+    const r = await run({
+      domain: 'example.com.au', companyName: 'Example', auditScore: 60, auditGrade: 'C',
+      issueCount: 5, passCount: 9, primaryTopic: 'widgets',
+      angles: [{ type: 'technical', hook: 'Slow pages', detail: 'Compress images' }],
+    });
     expect(r.brevoCalls).toBe(1);
   });
 

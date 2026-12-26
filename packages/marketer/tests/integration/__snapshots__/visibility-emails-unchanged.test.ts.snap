@@ -168,6 +168,8 @@ exports[`emails Visibility sends > match the recorded copy > audit-followup-step
 exports[`emails Visibility sends > match the recorded copy > cold-outreach-step1 1`] = `
 {
   "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
     "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
     "X-VM-Send-Id": "16",
   },
@@ -179,8 +181,8 @@ exports[`emails Visibility sends > match the recorded copy > cold-outreach-step1
     "<p>• Score: 62/100 (Grade C)<br>",
     "• 11 things working well<br>",
     "• 7 things that could be improved<br>",
-    "• Audited pages: /, /about (+1 more)</p>",
-    "<p>We audited 3 pages: /, /about (+1 more).</p>",
+    "• Audited pages: your home page, /about (+1 more)</p>",
+    "<p>We audited 3 pages: your home page, /about (+1 more).</p>",
     "<p style="background:#f8fafc;border-left:3px solid #3b82f6;padding:10px 14px;margin:14px 0;border-radius:4px;"><strong>Fix it once</strong> &mdash; And keep it fixed</p>",
     "<p>The <a href="https://visibility.clodo.dev/audit?url=example.com&utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=cold-outreach-step1">full breakdown for example.com</a> is here if you want to take a look.</p>",
     "<p>No obligation — I just thought it might be useful.</p>",
@@ -211,6 +213,8 @@ exports[`emails Visibility sends > match the recorded copy > cold-outreach-step1
 exports[`emails Visibility sends > match the recorded copy > cold-outreach-step2 1`] = `
 {
   "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
     "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
     "X-VM-Send-Id": "17",
   },
@@ -221,7 +225,7 @@ exports[`emails Visibility sends > match the recorded copy > cold-outreach-step2
     "<p>The issue: Slow pages<br>",
     "What to do: Compress images<br>",
     "Why it matters: 15-25% improvement in search visibility within 4-6 weeks</p>",
-    "<p>We audited 3 pages: /, /about (+1 more).</p>",
+    "<p>We audited 3 pages: your home page, /about (+1 more).</p>",
     "<p>Sites in gardening that fix this tend to see a noticeable bump in search impressions within a few weeks.</p>",
     "<p style="background:#f8fafc;border-left:3px solid #3b82f6;padding:10px 14px;margin:14px 0;border-radius:4px;"><strong>Fix it once</strong> &mdash; And keep it fixed</p>",
     "<p>Here's the <a href="https://visibility.clodo.dev/audit?url=example.com&utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=cold-outreach-step2">full breakdown for example.com</a> if you want it.</p>",
@@ -252,6 +256,8 @@ exports[`emails Visibility sends > match the recorded copy > cold-outreach-step2
 exports[`emails Visibility sends > match the recorded copy > cold-outreach-step3 1`] = `
 {
   "headers": {
+    "List-Unsubscribe": "<https://visibility.clodo.dev/unsubscribe?email=sam%40example.com>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
     "X-VM-Message-Id": "00000000-0000-4000-8000-000000000000",
     "X-VM-Send-Id": "18",
   },
@@ -263,8 +269,8 @@ exports[`emails Visibility sends > match the recorded copy > cold-outreach-step3
     "<p>• Visibility score: 62/100 (Grade C)<br>",
     "• 7 improvement opportunities<br>",
     "• Tech detected: WordPress, Cloudflare<br>",
-    "• Audited pages: /, /about (+1 more)</p>",
-    "<p>We audited 3 pages: /, /about (+1 more).</p>",
+    "• Audited pages: your home page, /about (+1 more)</p>",
+    "<p>We audited 3 pages: your home page, /about (+1 more).</p>",
     "<p>Your competitors in gardening may already be working on theirs.</p>",
     "<p style="background:#f8fafc;border-left:3px solid #3b82f6;padding:10px 14px;margin:14px 0;border-radius:4px;"><strong>Fix it once</strong> &mdash; And keep it fixed</p>",
     "<p><a href="https://visibility.clodo.dev/audit?url=example.com&utm_source=outbound&utm_medium=email&utm_campaign=cold-outreach-v1&utm_content=cold-outreach-step3">See the full details for example.com →</a></p>",

@@ -1,9 +1,8 @@
 import type { Env } from '../../types';
-import type { EmailSender } from '../brands';
+import { emailApiKeyFor, type EmailSender } from '../brands';
 import { APP_URLS, CONTENT_TYPE_JSON, EMAIL_CONFIG } from '../../constants';
 
 interface SendWithProviderOptions {
-  skipBulkHeaders?: boolean;
   /**
    * Stable identifier from our side (email_sends.id) threaded into provider
    * tags so webhook handlers can correlate opens/clicks back to the exact row.
@@ -16,6 +15,17 @@ interface SendWithProviderOptions {
   templateKey?: string;
   /** Who the email is from. Defaults to FROM_NAME / FROM_EMAIL. */
   sender?: EmailSender;
+  /**
+   * Where List-Unsubscribe points. Defaults to Visibility's page. A brand on its
+   * own domain passes its own, so the one-click header matches the sender's
+   * domain instead of naming a third one.
+   */
+  unsubscribeUrl?: string;
+  /**
+   * Which brand is sending. Picks the provider key, because a sender address is
+   * only accepted by the account that verified it. Left out: EMAIL_API_KEY.
+   */
+  brandSlug?: string;
 }
 
 export interface ProviderSendResult {
@@ -35,13 +45,20 @@ export async function sendWithProvider(
   options?: SendWithProviderOptions,
 ): Promise<ProviderSendResult> {
   const provider = env.EMAIL_PROVIDER ?? EMAIL_CONFIG.DEFAULT_PROVIDER;
+  const apiKey = options?.brandSlug ? emailApiKeyFor(env, options.brandSlug) : env.EMAIL_API_KEY;
+  if (!apiKey) {
+    throw new Error(
+      `No provider key for ${options?.brandSlug ?? 'this email'}. Set EMAIL_API_KEY, or ` +
+      `EMAIL_API_KEY_${(options?.brandSlug ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '_')} for a brand sending from its own account.`,
+    );
+  }
 
   if (provider === 'brevo') {
-    return sendViaBrevo(env, to, subject, html, options);
+    return sendViaBrevo(env, to, subject, html, apiKey, options);
   }
 
   if (provider === 'sendgrid') {
-    return sendViaSendGrid(env, to, subject, html, options);
+    return sendViaSendGrid(env, to, subject, html, apiKey, options);
   }
 
   return { messageId: null };
@@ -52,9 +69,10 @@ async function sendViaBrevo(
   to: string,
   subject: string,
   html: string,
+  apiKey: string,
   options?: SendWithProviderOptions,
 ): Promise<ProviderSendResult> {
-  const unsubUrl = APP_URLS.UNSUBSCRIBE(to);
+  const unsubUrl = options?.unsubscribeUrl ?? APP_URLS.UNSUBSCRIBE(to);
 
   const payload: Record<string, unknown> = {
     sender: { name: options?.sender?.name ?? env.FROM_NAME, email: options?.sender?.email ?? env.FROM_EMAIL },
@@ -80,10 +98,11 @@ async function sendViaBrevo(
     headers['X-VM-Send-Id'] = String(options.sendId);
   }
 
-  if (!options?.skipBulkHeaders) {
-    headers['List-Unsubscribe'] = `<${unsubUrl}>`;
-    headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
-  }
+  // Every email, cold outreach included. Cold used to skip these to read as a
+  // personal note, which left the people most likely to want out with nothing
+  // but a footer link to hunt for.
+  headers['List-Unsubscribe'] = `<${unsubUrl}>`;
+  headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
 
   if (Object.keys(headers).length > 0) {
     payload.headers = headers;
@@ -92,7 +111,7 @@ async function sendViaBrevo(
   const res = await fetch(EMAIL_CONFIG.BREVO_API_URL, {
     method: 'POST',
     headers: {
-      [EMAIL_CONFIG.BREVO_AUTH_HEADER]: env.EMAIL_API_KEY!,
+      [EMAIL_CONFIG.BREVO_AUTH_HEADER]: apiKey,
       'Content-Type': CONTENT_TYPE_JSON,
     },
     body: JSON.stringify(payload),
@@ -121,9 +140,10 @@ async function sendViaSendGrid(
   to: string,
   subject: string,
   html: string,
+  apiKey: string,
   options?: SendWithProviderOptions,
 ): Promise<ProviderSendResult> {
-  const unsubUrl = APP_URLS.UNSUBSCRIBE(to);
+  const unsubUrl = options?.unsubscribeUrl ?? APP_URLS.UNSUBSCRIBE(to);
   const headers: Record<string, string> = {
     'List-Unsubscribe': `<${unsubUrl}>`,
     'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
@@ -143,7 +163,7 @@ async function sendViaSendGrid(
   const res = await fetch(EMAIL_CONFIG.SENDGRID_API_URL, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${env.EMAIL_API_KEY!}`,
+      Authorization: `Bearer ${apiKey}`,
       'Content-Type': CONTENT_TYPE_JSON,
     },
     body: JSON.stringify({

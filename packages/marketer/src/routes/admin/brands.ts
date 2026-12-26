@@ -16,8 +16,8 @@
  */
 
 import type { Env } from '../../types';
-import { PATTERNS } from '../../constants';
-import { DEFAULT_BRAND, getBrandRow, isDefaultBrand, toBrand, type Brand, type BrandRow, type BrandStatus } from '../../lib/brands';
+import { PATTERNS, unsubscribeUrl } from '../../constants';
+import { DEFAULT_BRAND, emailApiKeyFor, getBrandRow, isDefaultBrand, isUnsubscribeHost, toBrand, unsubscribeHosts, type Brand, type BrandRow, type BrandStatus } from '../../lib/brands';
 import { batch, execute, now, query, queryOne } from '../../lib/db';
 import { prepareTemplateContext, prepareWarmTemplateContext } from '../../lib/email/context';
 import { brandPlaceholders, cleanSubject, composeBrandEmail, placeholdersNeedingValues } from '../../lib/email/brand-email';
@@ -94,7 +94,7 @@ async function readBody(request: Request): Promise<Body> {
 
 // ─── Brands ─────────────────────────────────────────────────────────────────
 
-const BRAND_FIELDS: Record<string, { column: keyof BrandRow; kind: 'text' | 'email' | 'url' }> = {
+const BRAND_FIELDS: Record<string, { column: keyof BrandRow; kind: 'text' | 'email' | 'url' | 'count' }> = {
   name: { column: 'name', kind: 'text' },
   senderName: { column: 'sender_name', kind: 'text' },
   senderEmail: { column: 'sender_email', kind: 'email' },
@@ -103,14 +103,19 @@ const BRAND_FIELDS: Record<string, { column: keyof BrandRow; kind: 'text' | 'ema
   homeUrl: { column: 'home_url', kind: 'url' },
   appUrl: { column: 'app_url', kind: 'url' },
   pricingUrl: { column: 'pricing_url', kind: 'url' },
+  unsubscribeBase: { column: 'unsubscribe_base', kind: 'url' },
+  dailySendLimit: { column: 'daily_send_limit', kind: 'count' },
 };
 
 /** Visibility's own emails have these written into them, so a setting would do nothing there. */
-const BUILT_INTO_VISIBILITY = ['signOff', 'homeUrl', 'appUrl', 'pricingUrl'];
+const BUILT_INTO_VISIBILITY = ['signOff', 'homeUrl', 'appUrl', 'pricingUrl', 'unsubscribeBase'];
+
+/** Settings that are a number, not text, and so are read and stored as one. */
+const COUNT_MAX = 100_000;
 
 /** Reads the brand settings present in a request. null clears one. */
-function readBrandFields(body: Body): Map<string, string | null> {
-  const values = new Map<string, string | null>();
+function readBrandFields(env: Env, body: Body): Map<string, string | number | null> {
+  const values = new Map<string, string | number | null>();
   for (const [field, { column, kind }] of Object.entries(BRAND_FIELDS)) {
     const value = body[field];
     if (value === undefined) continue;
@@ -118,10 +123,29 @@ function readBrandFields(body: Body): Map<string, string | null> {
       values.set(column, null);
       continue;
     }
+    // A limit of 0 would be indistinguishable from "no limit" once stored, so
+    // the way to stop a brand sending is to pause it, not to set 0 here.
+    if (kind === 'count') {
+      const count = typeof value === 'number' ? value : Number(String(value).trim());
+      if (!Number.isInteger(count) || count < 1 || count > COUNT_MAX) {
+        throw new InputError(`${field} must be a whole number of at least 1, up to ${COUNT_MAX}, or null for no limit`);
+      }
+      values.set(column, count);
+      continue;
+    }
     const text = typeof value === 'string' ? value.trim() : '';
     if (!text || text.length > 200 || /[\r\n<>]/.test(text)) throw new InputError(`${field} must be plain text, up to 200 characters`);
     if (kind === 'email' && !PATTERNS.EMAIL.test(text)) throw new InputError(`${field} must be an email address`);
     if (kind === 'url' && !isHttpsUrl(text)) throw new InputError(`${field} must be a full https:// address`);
+    // An unsubscribe page we do not serve is a dead link in every email this
+    // brand sends, and nothing would say so until someone tried to get out.
+    if (field === 'unsubscribeBase') {
+      const host = new URL(text).hostname.toLowerCase();
+      if (!isUnsubscribeHost(env, host)) {
+        const served = [...unsubscribeHosts(env)].sort().join(', ');
+        throw new InputError(`This worker does not serve an unsubscribe page on ${host}. Add a route for it, then list it in UNSUBSCRIBE_HOSTS. It serves: ${served}`);
+      }
+    }
     values.set(column, kind === 'email' ? text.toLowerCase() : text);
   }
   return values;
@@ -149,7 +173,7 @@ async function createBrand(env: Env, body: Body): Promise<Response> {
   if (!SLUG.test(slug)) throw new InputError('slug must be 2 to 40 lowercase letters, numbers or hyphens');
   if (await getBrandRow(env, slug)) throw new InputError('A brand with this slug already exists');
 
-  const fields = readBrandFields(body);
+  const fields = readBrandFields(env, body);
   if (!fields.has('name')) throw new InputError('name is required');
   const columns = ['slug', ...fields.keys()];
   await execute(
@@ -164,7 +188,7 @@ async function updateBrand(env: Env, row: BrandRow, body: Body): Promise<Respons
   if (isDefaultBrand(row.slug) && BUILT_INTO_VISIBILITY.some((field) => body[field] !== undefined)) {
     throw new InputError("Visibility's links and sign-off are part of its emails. Edit the email instead.");
   }
-  const fields = readBrandFields(body);
+  const fields = readBrandFields(env, body);
   const status = body.status as BrandStatus | undefined;
   if (status !== undefined && status !== 'active' && status !== 'paused') throw new InputError('status must be "active" or "paused"');
 
@@ -232,6 +256,8 @@ async function describeBrand(env: Env, row: BrandRow) {
     homeUrl: brand.homeUrl || null,
     appUrl: brand.appUrl || null,
     pricingUrl: brand.pricingUrl || null,
+    unsubscribeBase: brand.unsubscribeBase,
+    dailySendLimit: brand.dailySendLimit,
     // As stored, before anything is filled in for a blank one.
     settings: Object.fromEntries(Object.entries(BRAND_FIELDS).map(([field, { column }]) => [field, row[column]])),
     hasEventKey: Boolean(row.event_token_hash),
@@ -542,14 +568,19 @@ async function sendTestEmail(env: Env, row: BrandRow, key: string, body: Body): 
   if (!PATTERNS.EMAIL.test(to)) throw new InputError('to must be an email address');
   if (await isUnsubscribed(env, to) || await isSuppressed(env.DB, to)) throw new InputError('This address is on the do-not-contact list');
 
-  const { sender } = toBrand(env, row);
+  const { sender, unsubscribeBase } = toBrand(env, row);
   if (!sender) throw new InputError('Set a sender name and email first');
   const email = await renderEmail(env, row, key, body);
   if (email.missing.length > 0) throw new InputError(`No sample value for: ${email.missing.join(', ')}. Add them under "sample".`);
-  if (env.ENVIRONMENT === 'development' || !env.EMAIL_API_KEY) return ok({ sent: false, reason: 'Sending is off in this environment' });
+  if (env.ENVIRONMENT === 'development' || !emailApiKeyFor(env, row.slug)) return ok({ sent: false, reason: 'Sending is off in this environment' });
 
   try {
-    await sendWithProvider(env, to, `[Test] ${email.subject}`, email.html, { sender, templateKey: key });
+    await sendWithProvider(env, to, `[Test] ${email.subject}`, email.html, {
+      sender,
+      templateKey: key,
+      unsubscribeUrl: unsubscribeUrl(unsubscribeBase, to),
+      brandSlug: row.slug,
+    });
   } catch (err) {
     // Usually a sender that the provider has not verified yet.
     return json({ ok: false, error: `The email provider refused it: ${err instanceof Error ? err.message : err}` }, 502);

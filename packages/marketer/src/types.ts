@@ -41,7 +41,18 @@ export interface Env {
   ADMIN_TOKEN: string;
   /** Optional rollover admin token (accept during rotation window) */
   ADMIN_TOKEN_ROLLOVER?: string;
-  EMAIL_API_KEY?: string;           // Brevo / SendGrid API key
+  /**
+   * Hostnames this worker serves /unsubscribe on, comma separated, matching the
+   * routes in wrangler.toml. Limits what a brand's unsubscribeBase may be.
+   */
+  UNSUBSCRIBE_HOSTS?: string;
+  EMAIL_API_KEY?: string;           // Brevo / SendGrid API key, shared by default
+  /**
+   * Per brand, for one sending from its own provider account:
+   * EMAIL_API_KEY_<SLUG>, e.g. EMAIL_API_KEY_GLITR. Read by name through
+   * emailApiKeyFor(), so it is not declared here. A sender address is only
+   * accepted by the account that verified it.
+   */
   EMAIL_PROVIDER?: 'brevo' | 'sendgrid';
   SLACK_WEBHOOK_URL?: string;
   DISCORD_WEBHOOK_URL?: string;
@@ -328,6 +339,19 @@ export interface LeadCapturedData {
 // ─── Outbound Event Payloads (from analytics discovery/enrichment) ──────────
 
 /** Payload for outbound.prospect_discovered events */
+/**
+ * How a contact address was obtained.
+ *
+ * 'guessed' means it was assembled from the domain because none was found,
+ * which is what the 37% bounce rate was: of the people emailed at hello@, the
+ * finder's first guess, 965 of 1,997 refused, against 6% for shared addresses
+ * that were actually found. Absent means unknown, and is allowed through.
+ *
+ * The guess is made during enrichment as well as discovery, so both events
+ * carry it and both handlers check it.
+ */
+export type AddressSource = 'published' | 'guessed' | null;
+
 export interface OutboundProspectDiscoveredData {
   prospectId: number;
   domain: string;
@@ -341,6 +365,7 @@ export interface OutboundProspectDiscoveredData {
   employeeRange: string | null;
   score: number;           // 0-100 prospect quality score
   description: string | null;
+  addressSource?: AddressSource;
 }
 
 /** Contact form detected on prospect's website */
@@ -387,6 +412,7 @@ export interface OutboundProspectEnrichedData {
   reportUrl?: string | null;
   contactForms?: ContactForm[];
   socialHandles?: SocialHandles;
+  addressSource?: AddressSource;
   /**
    * One relevant tool capability picked by the analytics worker's
    * capability-catalog. Becomes the `{{capabilityHook.*}}` merge

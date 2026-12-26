@@ -575,8 +575,18 @@ export const APP_URLS = {
   AFFILIATE_PORTAL: `${BASE_URL}/affiliate/portal`,
   PRICING: `${BASE_URL}/pricing`,
   PRICING_PROMO: (code: string) => `${BASE_URL}/pricing?promo=${code}`,
-  UNSUBSCRIBE: (email: string) => `${BASE_URL}/unsubscribe?email=${encodeURIComponent(email)}`,
+  UNSUBSCRIBE: (email: string) => unsubscribeUrl(BASE_URL, email),
 } as const;
+
+/**
+ * The way out of a brand's emails. `base` is the origin its unsubscribe page is
+ * served from, which for Visibility and for any brand that has not set one is
+ * BASE_URL. A trailing slash is tolerated so a brand's stored value can be
+ * either form.
+ */
+export function unsubscribeUrl(base: string, email: string): string {
+  return `${base.replace(/\/+$/, '')}/unsubscribe?email=${encodeURIComponent(email)}`;
+}
 
 // ─── Route Parsing ──────────────────────────────────────────────────────────
 
@@ -1090,6 +1100,55 @@ export function isPersonalEmail(email: string): boolean {
   const domain = email.split('@')[1]?.toLowerCase();
   if (!domain) return true;
   return PERSONAL_EMAIL_DOMAINS.has(domain);
+}
+
+/**
+ * Addresses we do not send cold outreach to, whatever else is known about them.
+ *
+ * Not "shared" addresses as a class. The send history to December 2026 says a
+ * shared address is no worse than a personal one: of the people emailed,
+ * support@, info@, contact@, sales@ and team@ refused 50 of 880 (6%), against
+ * 49 of 567 (9%) for people's own addresses.
+ *
+ * These are different. Some are where a company receives a complaint about
+ * unsolicited mail, which is not somewhere to send unsolicited mail: they
+ * refused 34 of 129 (26%). The rest are automated and cannot be replied to.
+ */
+export const DO_NOT_CONTACT_LOCALPARTS: ReadonlySet<string> = new Set([
+  // Where unsolicited mail gets reported.
+  'privacy', 'legal', 'compliance', 'dpo', 'gdpr', 'abuse', 'security',
+  // Nobody reads these.
+  'noreply', 'no-reply', 'donotreply', 'do-not-reply', 'mailer-daemon', 'bounce',
+  'postmaster', 'hostmaster', 'unsubscribe',
+]);
+
+/**
+ * Check whether cold outreach must never go to this address.
+ * Handles plus-addressing (`privacy+x@`) and separators (`do.not.reply@`).
+ */
+export function isDoNotContactAddress(email: string): boolean {
+  const local = email.split('@')[0]?.toLowerCase().split('+')[0]?.trim();
+  if (!local) return false;
+  if (DO_NOT_CONTACT_LOCALPARTS.has(local)) return true;
+  return DO_NOT_CONTACT_LOCALPARTS.has(local.replace(/[.\-_]/g, ''));
+}
+
+/**
+ * The company name as email copy will say it, or null to fall back to the domain.
+ *
+ * Discovery hands over whatever it scraped, and page text came through as the
+ * name: 565 subjects went out reading "focuses on content - closing the loop"
+ * and "focuses on page not found is losing visibility on  fixable issues".
+ * A company name is a name, not a sentence.
+ */
+export function cleanCompanyName(value: unknown): string | null {
+  const name = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
+  if (!name || name.length > 60) return null;
+  if (name.split(' ').length > 5) return null;
+  if (/^(focuses?|specialis|specializ|offers?|provides?|helps?|page not found|home|untitled|welcome|index|404)\b/i.test(name)) {
+    return null;
+  }
+  return name;
 }
 
 export const COMPLIANCE = {

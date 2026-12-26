@@ -1,9 +1,21 @@
 #!/usr/bin/env node
 /**
- * Point Brevo's transactional webhook at the production worker.
+ * Point Brevo's webhooks at the production worker.
  *
  *   node scripts/setup-brevo-webhook.mjs           show current webhooks
  *   node scripts/setup-brevo-webhook.mjs --apply   create or update ours
+ *
+ * Two webhooks, because they are two different feeds:
+ *   transactional  what became of an email we sent (delivery, bounce, open)
+ *   inbound        an email somebody sent back
+ *
+ * The inbound one was never registered. The worker has handled replies at
+ * /webhooks/brevo/inbound all along, which is why replied_at is null on all
+ * 10,979 sends to date: nothing was ever delivered to it.
+ *
+ * Inbound also needs a domain in Brevo whose MX records point at Brevo, under
+ * Senders & Domains -> Inbound parsing. Without that there is nothing for Brevo
+ * to forward, and this script will register a webhook that never fires.
  *
  * Reads EMAIL_API_KEY and WEBHOOK_TOKEN from the environment or .dev.vars.
  * Brevo rejects API calls from IP addresses that are not authorised:
@@ -11,7 +23,9 @@
  */
 import { readFileSync } from 'node:fs';
 
-const NOTIFY_URL = 'https://visibility-marketing.wetechfounders.workers.dev/webhooks/brevo';
+const WORKER = 'https://visibility-marketing.wetechfounders.workers.dev';
+const NOTIFY_URL = `${WORKER}/webhooks/brevo`;
+const INBOUND_URL = `${WORKER}/webhooks/brevo/inbound`;
 // `opened` already covers first opens, so `uniqueOpened` would count them twice.
 const EVENTS = ['delivered', 'hardBounce', 'softBounce', 'blocked', 'spam', 'invalid', 'deferred', 'click', 'opened', 'unsubscribed'];
 
@@ -53,25 +67,42 @@ function displayUrl(value) {
   return `${url.origin}${url.pathname}`;
 }
 
-const { webhooks = [] } = await brevo('GET', '/webhooks?type=transactional');
-console.log(`${webhooks.length} transactional webhook(s):`);
-for (const hook of webhooks) {
-  console.log(`  #${hook.id} ${displayUrl(hook.url)} auth=${hook.auth?.type ?? 'none'} events=${hook.events?.join(',')}`);
-}
+/** Show what is registered, and create or update ours when --apply is given. */
+async function reconcile({ type, url, events, description }) {
+  const { webhooks = [] } = await brevo('GET', `/webhooks?type=${type}`);
+  console.log(`${webhooks.length} ${type} webhook(s):`);
+  for (const hook of webhooks) {
+    console.log(`  #${hook.id} ${displayUrl(hook.url)} auth=${hook.auth?.type ?? 'none'} events=${hook.events?.join(',') ?? '-'}`);
+  }
 
-if (process.argv.includes('--apply')) {
-  const ours = webhooks.find((hook) => displayUrl(hook.url) === NOTIFY_URL);
-  const config = {
-    description: 'visibility-marketing delivery feedback',
-    url: NOTIFY_URL,
-    events: EVENTS,
-    auth: { type: 'bearer', token: vars.WEBHOOK_TOKEN },
-  };
+  if (!process.argv.includes('--apply')) return;
+
+  const ours = webhooks.find((hook) => displayUrl(hook.url) === url);
+  const config = { description, url, auth: { type: 'bearer', token: vars.WEBHOOK_TOKEN } };
+  if (events) config.events = events;
+
   if (ours) {
     await brevo('PUT', `/webhooks/${ours.id}`, config);
-    console.log(`Updated webhook #${ours.id}`);
+    console.log(`Updated ${type} webhook #${ours.id}`);
   } else {
-    const created = await brevo('POST', '/webhooks', { ...config, type: 'transactional' });
-    console.log(`Created webhook #${created.id}`);
+    const created = await brevo('POST', '/webhooks', { ...config, type });
+    console.log(`Created ${type} webhook #${created.id}`);
   }
+}
+
+await reconcile({
+  type: 'transactional',
+  url: NOTIFY_URL,
+  events: EVENTS,
+  description: 'visibility-marketing delivery feedback',
+});
+
+await reconcile({
+  type: 'inbound',
+  url: INBOUND_URL,
+  description: 'visibility-marketing replies',
+});
+
+if (!process.argv.includes('--apply')) {
+  console.log('\nNothing changed. Re-run with --apply to create or update them.');
 }

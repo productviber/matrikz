@@ -184,7 +184,8 @@ import {
   handleBrandsScreen,
 } from './routes/admin';
 import { handleBrandEvent } from './events/brand-events';
-import { handleGdprExport, handleGdprDelete, handleUnsubscribe, handleUnsubscribePage } from './routes/gdpr';
+import { handleGdprExport, handleGdprDelete, handleUnsubscribe, handleUnsubscribeHostLanding, handleUnsubscribePage } from './routes/gdpr';
+import { isUnsubscribeHost } from './lib/brands';
 import { handleBrevoWebhook, handleBrevoInbound } from './routes/webhooks';
 import { handleSkripOutcomeWebhook } from './routes/webhooks-skrip';
 import { handleFcmDirectWebhook, handleMetaWhatsappDirectWebhook } from './routes/webhooks-direct';
@@ -765,6 +766,14 @@ export default {
       }
       if (method === 'DELETE' && path === '/api/channels/telegram/unsubscribe') {
         return handleTelegramUnsubscribe(request, env);
+      }
+
+      // A host we claim only to serve unsubscribe links. Anything else asked for
+      // on it gets a page saying so: not the root identifier below, which would
+      // tell anyone trimming a link in an email the name and version of the
+      // worker behind it, and not the JSON 404 meant for API callers.
+      if ((method === 'GET' || method === 'HEAD') && !path.startsWith('/api/') && isUnsubscribeHost(env, url.hostname)) {
+        return handleUnsubscribeHostLanding();
       }
 
       // ── Root — worker identifier ──

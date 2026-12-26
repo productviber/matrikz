@@ -21,7 +21,7 @@
  */
 
 import type { Env, OutboundProspectDiscoveredData, OutboundProspectEnrichedData, ContactForm, SocialHandles } from '../types';
-import { CONTACT_STATUS, CONTACT_SOURCE, EVENT_TYPES, KV_PREFIX, SKRIP_CONFIG, TTL, isPersonalEmail } from '../constants';
+import { CONTACT_STATUS, CONTACT_SOURCE, EVENT_TYPES, KV_PREFIX, SKRIP_CONFIG, TTL, cleanCompanyName, isDoNotContactAddress, isPersonalEmail } from '../constants';
 import { upsertContact } from '../lib/crm';
 import { enrollInSequences } from '../lib/email';
 import { execute } from '../lib/db';
@@ -37,12 +37,14 @@ import { DEFAULT_BRAND } from '../lib/brands';
  * If the prospect has a qualified email (non-personal domain), enrolls
  * them in the cold outreach sequence.
  */
+
 export async function handleProspectDiscovered(
   env: Env,
   data: OutboundProspectDiscoveredData,
   timestamp: string
 ): Promise<void> {
-  const { prospectId, domain, companyName, contactEmail, contactName, contactTitle, source, score } = data;
+  const { prospectId, domain, companyName: rawCompanyName, contactEmail, contactName, contactTitle, source, score, addressSource } = data;
+  const companyName = cleanCompanyName(rawCompanyName);
 
   console.log(
     `[Outbound] Prospect discovered: ${domain} (score=${score}, source=${source}, email=${contactEmail ? 'yes' : 'no'})`
@@ -60,6 +62,20 @@ export async function handleProspectDiscovered(
     return;
   }
 
+  // Never where a company receives complaints about unsolicited mail, and never
+  // an address nobody reads. A shared address is fine: the send history says
+  // support@ and info@ reach people about as often as their own addresses do.
+  if (isDoNotContactAddress(contactEmail)) {
+    console.log(`[Outbound] Do-not-contact address — skipping ${contactEmail}`);
+    return;
+  }
+
+  // An address assembled from the domain is the one thing the send history does
+  // condemn. See AddressSource. Unknown is allowed through.
+  if (addressSource === 'guessed') {
+    console.log(`[Outbound] Guessed address — skipping ${contactEmail}`);
+    return;
+  }
 
   // Check permanent suppression list (CAN-SPAM — survives KV TTL expiry)
   if (await isSuppressed(env.DB, contactEmail)) {
@@ -154,12 +170,13 @@ export async function handleProspectEnriched(
   timestamp: string
 ): Promise<void> {
   const {
-    prospectId, domain, companyName, contactEmail,
+    prospectId, domain, companyName: rawCompanyName, contactEmail,
     contactName, source, score, auditScore, auditGrade,
     issueCount, passCount, techStack,
     primaryTopic, angles, auditedPages, wordCount, reportUrl,
-    contactForms, socialHandles, capabilityHook,
+    contactForms, socialHandles, capabilityHook, addressSource,
   } = data;
+  const companyName = cleanCompanyName(rawCompanyName);
 
   console.log(
     `[Outbound] Prospect enriched: ${domain} (auditScore=${auditScore}, grade=${auditGrade}, angles=${angles?.length ?? 0}, capability=${capabilityHook?.id ?? 'none'})`
@@ -223,6 +240,21 @@ export async function handleProspectEnriched(
   // Block personal email domains (CAN-SPAM compliance, low quality)
   if (isPersonalEmail(contactEmail)) {
     console.log(`[Outbound] Personal email domain — skipping ${contactEmail}`);
+    return;
+  }
+
+  // Never where a company receives complaints about unsolicited mail, and never
+  // an address nobody reads. A shared address is fine: the send history says
+  // support@ and info@ reach people about as often as their own addresses do.
+  if (isDoNotContactAddress(contactEmail)) {
+    console.log(`[Outbound] Do-not-contact address — skipping ${contactEmail}`);
+    return;
+  }
+
+  // The finder guesses while it enriches, so this is the path a guessed address
+  // actually arrives on. See AddressSource.
+  if (addressSource === 'guessed') {
+    console.log(`[Outbound] Guessed address — skipping ${contactEmail}`);
     return;
   }
 
