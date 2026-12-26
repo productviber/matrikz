@@ -17,6 +17,7 @@ import {
   EVENT_TYPES,
   SKRIP_CONFIG,
   cleanCompanyName,
+  unsubscribeUrl,
 } from '../constants';
 import { query, queryOne, execute, now } from './db';
 import { runWithConcurrency } from './concurrency';
@@ -40,7 +41,7 @@ import { builtInTemplate, interpolate, listPlaceholders, renderTemplate } from '
 import { brandPlaceholders, cleanSubject, composeBrandEmail } from './email/brand-email';
 import { sendWithProvider } from './email/provider';
 import { getBrandContact } from './brand-contacts';
-import { coldSendCountKey, DEFAULT_BRAND, isDefaultBrand, listActiveBrands, type Brand } from './brands';
+import { coldSendCountKey, DEFAULT_BRAND, emailApiKeyFor, isDefaultBrand, listActiveBrands, type Brand } from './brands';
 import { emitTelemetryEvent } from './telemetry';
 import {
   checkThrottle,
@@ -1135,7 +1136,9 @@ async function sendEmail(
     htmlBody = injectAiPersonalizationBlock(htmlBody, personalizationOpening);
   }
 
-  if (env.ENVIRONMENT === 'development' || !env.EMAIL_API_KEY) {
+  // The brand's own key counts: a brand sending from its own provider account
+  // can send even when no shared key is set.
+  if (env.ENVIRONMENT === 'development' || !emailApiKeyFor(env, brand.slug)) {
     console.log(`[Email:Dev] Would send to ${to}: "${subject}" (template: ${templateKey})`);
     return { messageId: null, localMessageId: messageId };
   }
@@ -1149,6 +1152,8 @@ async function sendEmail(
     messageId,
     templateKey,
     sender: brand.sender ?? undefined,
+    unsubscribeUrl: unsubscribeUrl(brand.unsubscribeBase, to),
+    brandSlug: brand.slug,
   });
   return {
     messageId: providerResult.messageId,

@@ -8,10 +8,15 @@
  * Shared by all brands, because the inbox and the sending account are shared: the
  * do-not-contact list, the bounce and complaint brake, and the minimum gap
  * between cold emails to one company.
+ *
+ * A brand may serve its unsubscribe page from its own domain (unsubscribe_base),
+ * so the way out of its emails is not on someone else's domain. That is the page
+ * only. Whichever one a person uses, they are unsubscribed from all of them: one
+ * list, reachable from several addresses.
  */
 
 import type { Env } from '../types';
-import { APP_URLS, EMAIL_STYLES } from '../constants';
+import { APP_URLS, BASE_URL, EMAIL_STYLES } from '../constants';
 import { query, queryOne } from './db';
 
 export const DEFAULT_BRAND = 'visibility';
@@ -29,6 +34,7 @@ export interface BrandRow {
   home_url: string | null;
   app_url: string | null;
   pricing_url: string | null;
+  unsubscribe_base: string | null;
   event_token_hash: string | null;
   paused_at: number | null;
   created_at: number;
@@ -51,6 +57,8 @@ export interface Brand {
   homeUrl: string;
   appUrl: string;
   pricingUrl: string;
+  /** Origin serving this brand's unsubscribe page. Falls back to Visibility's. */
+  unsubscribeBase: string;
 }
 
 /** Rows written before brands existed have no value, and belong to Visibility. */
@@ -73,6 +81,8 @@ export function toBrand(env: Env, row: Partial<BrandRow>): Brand {
     homeUrl,
     appUrl: row.app_url ?? (isDefault ? APP_URLS.COCKPIT : homeUrl),
     pricingUrl: row.pricing_url ?? (isDefault ? APP_URLS.PRICING : homeUrl),
+    // Visibility's own page, until a brand says where its own one is.
+    unsubscribeBase: row.unsubscribe_base ?? BASE_URL,
   };
 }
 
@@ -87,6 +97,21 @@ export async function listActiveBrands(env: Env): Promise<Brand[]> {
     rows.unshift({ slug: DEFAULT_BRAND, status: 'active' });
   }
   return rows.filter((row) => row.status === 'active').map((row) => toBrand(env, row));
+}
+
+/**
+ * The secret holding the provider key a brand sends with, derived from its slug:
+ * 'glitr' uses EMAIL_API_KEY_GLITR. Missing, the brand falls back to
+ * EMAIL_API_KEY, which is right while every brand shares one provider account.
+ *
+ * A sender address is only accepted by the account that verified it, so a brand
+ * whose sender lives in a different account needs its own key. The name is
+ * derived, never stored and never given by a caller, so no setting can aim a
+ * brand at another of this worker's secrets.
+ */
+export function emailApiKeyFor(env: Env, slug: string): string | undefined {
+  const name = `EMAIL_API_KEY_${slug.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
+  return (env as unknown as Record<string, string | undefined>)[name] ?? env.EMAIL_API_KEY;
 }
 
 function domainOf(email: string | null | undefined): string {

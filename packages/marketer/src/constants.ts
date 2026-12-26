@@ -570,8 +570,18 @@ export const APP_URLS = {
   AFFILIATE_PORTAL: `${BASE_URL}/affiliate/portal`,
   PRICING: `${BASE_URL}/pricing`,
   PRICING_PROMO: (code: string) => `${BASE_URL}/pricing?promo=${code}`,
-  UNSUBSCRIBE: (email: string) => `${BASE_URL}/unsubscribe?email=${encodeURIComponent(email)}`,
+  UNSUBSCRIBE: (email: string) => unsubscribeUrl(BASE_URL, email),
 } as const;
+
+/**
+ * The way out of a brand's emails. `base` is the origin its unsubscribe page is
+ * served from, which for Visibility and for any brand that has not set one is
+ * BASE_URL. A trailing slash is tolerated so a brand's stored value can be
+ * either form.
+ */
+export function unsubscribeUrl(base: string, email: string): string {
+  return `${base.replace(/\/+$/, '')}/unsubscribe?email=${encodeURIComponent(email)}`;
+}
 
 // ─── Route Parsing ──────────────────────────────────────────────────────────
 

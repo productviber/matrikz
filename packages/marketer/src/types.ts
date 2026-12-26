@@ -41,7 +41,13 @@ export interface Env {
   ADMIN_TOKEN: string;
   /** Optional rollover admin token (accept during rotation window) */
   ADMIN_TOKEN_ROLLOVER?: string;
-  EMAIL_API_KEY?: string;           // Brevo / SendGrid API key
+  EMAIL_API_KEY?: string;           // Brevo / SendGrid API key, shared by default
+  /**
+   * Per brand, for one sending from its own provider account:
+   * EMAIL_API_KEY_<SLUG>, e.g. EMAIL_API_KEY_GLITR. Read by name through
+   * emailApiKeyFor(), so it is not declared here. A sender address is only
+   * accepted by the account that verified it.
+   */
   EMAIL_PROVIDER?: 'brevo' | 'sendgrid';
   SLACK_WEBHOOK_URL?: string;
   DISCORD_WEBHOOK_URL?: string;

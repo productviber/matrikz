@@ -16,8 +16,8 @@
  */
 
 import type { Env } from '../../types';
-import { PATTERNS } from '../../constants';
-import { DEFAULT_BRAND, getBrandRow, isDefaultBrand, toBrand, type Brand, type BrandRow, type BrandStatus } from '../../lib/brands';
+import { PATTERNS, unsubscribeUrl } from '../../constants';
+import { DEFAULT_BRAND, emailApiKeyFor, getBrandRow, isDefaultBrand, toBrand, type Brand, type BrandRow, type BrandStatus } from '../../lib/brands';
 import { batch, execute, now, query, queryOne } from '../../lib/db';
 import { prepareTemplateContext, prepareWarmTemplateContext } from '../../lib/email/context';
 import { brandPlaceholders, cleanSubject, composeBrandEmail, placeholdersNeedingValues } from '../../lib/email/brand-email';
@@ -103,10 +103,11 @@ const BRAND_FIELDS: Record<string, { column: keyof BrandRow; kind: 'text' | 'ema
   homeUrl: { column: 'home_url', kind: 'url' },
   appUrl: { column: 'app_url', kind: 'url' },
   pricingUrl: { column: 'pricing_url', kind: 'url' },
+  unsubscribeBase: { column: 'unsubscribe_base', kind: 'url' },
 };
 
 /** Visibility's own emails have these written into them, so a setting would do nothing there. */
-const BUILT_INTO_VISIBILITY = ['signOff', 'homeUrl', 'appUrl', 'pricingUrl'];
+const BUILT_INTO_VISIBILITY = ['signOff', 'homeUrl', 'appUrl', 'pricingUrl', 'unsubscribeBase'];
 
 /** Reads the brand settings present in a request. null clears one. */
 function readBrandFields(body: Body): Map<string, string | null> {
@@ -232,6 +233,7 @@ async function describeBrand(env: Env, row: BrandRow) {
     homeUrl: brand.homeUrl || null,
     appUrl: brand.appUrl || null,
     pricingUrl: brand.pricingUrl || null,
+    unsubscribeBase: brand.unsubscribeBase,
     // As stored, before anything is filled in for a blank one.
     settings: Object.fromEntries(Object.entries(BRAND_FIELDS).map(([field, { column }]) => [field, row[column]])),
     hasEventKey: Boolean(row.event_token_hash),
@@ -542,14 +544,19 @@ async function sendTestEmail(env: Env, row: BrandRow, key: string, body: Body): 
   if (!PATTERNS.EMAIL.test(to)) throw new InputError('to must be an email address');
   if (await isUnsubscribed(env, to) || await isSuppressed(env.DB, to)) throw new InputError('This address is on the do-not-contact list');
 
-  const { sender } = toBrand(env, row);
+  const { sender, unsubscribeBase } = toBrand(env, row);
   if (!sender) throw new InputError('Set a sender name and email first');
   const email = await renderEmail(env, row, key, body);
   if (email.missing.length > 0) throw new InputError(`No sample value for: ${email.missing.join(', ')}. Add them under "sample".`);
-  if (env.ENVIRONMENT === 'development' || !env.EMAIL_API_KEY) return ok({ sent: false, reason: 'Sending is off in this environment' });
+  if (env.ENVIRONMENT === 'development' || !emailApiKeyFor(env, row.slug)) return ok({ sent: false, reason: 'Sending is off in this environment' });
 
   try {
-    await sendWithProvider(env, to, `[Test] ${email.subject}`, email.html, { sender, templateKey: key });
+    await sendWithProvider(env, to, `[Test] ${email.subject}`, email.html, {
+      sender,
+      templateKey: key,
+      unsubscribeUrl: unsubscribeUrl(unsubscribeBase, to),
+      brandSlug: row.slug,
+    });
   } catch (err) {
     // Usually a sender that the provider has not verified yet.
     return json({ ok: false, error: `The email provider refused it: ${err instanceof Error ? err.message : err}` }, 502);

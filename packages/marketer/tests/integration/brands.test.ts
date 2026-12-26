@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../../src/index';
-import { processDueEmails } from '../../src/lib/email';
+import { enrollInSequences, processDueEmails } from '../../src/lib/email';
 import { createMockCtx, makeRequest } from '../helpers';
 import { createRealDb, type RealDb } from '../real-db';
 
@@ -439,5 +439,132 @@ describe("editing Visibility's emails", () => {
       expect(preview.body.data.subject, key).toBeTruthy();
       expect(preview.body.data.html, key).not.toContain('{{');
     }
+  });
+});
+
+describe("a brand's own unsubscribe page", () => {
+  const MAIL = 'https://mail.tryklaros.com';
+
+  it('is where the footer and the one-click header both point', async () => {
+    const key = await setUpBeeline();
+    expect((await admin('PUT', '/beeline', { unsubscribeBase: MAIL })).status).toBe(200);
+    await sendEvent(key, 'user.signup', { email: 'sam@example.com', firstName: 'Sam' });
+    expect(await deliver()).toBe(1);
+
+    const [email] = sent;
+    expect(email.htmlContent).toContain(`${MAIL}/unsubscribe?email=sam%40example.com`);
+    expect(email.headers['List-Unsubscribe']).toBe(`<${MAIL}/unsubscribe?email=sam%40example.com>`);
+    expect(email.headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
+    // The whole point: nothing in a Beeline email names Visibility's domain.
+    expect(email.htmlContent).not.toMatch(/visibility\.clodo\.dev/);
+    expect(email.headers['List-Unsubscribe']).not.toMatch(/clodo/);
+  });
+
+  it('keeps Visibility\'s address when the brand has not set one', async () => {
+    const key = await setUpBeeline();
+    await sendEvent(key, 'user.signup', { email: 'sam@example.com' });
+    await deliver();
+    expect(sent[0].htmlContent).toContain('https://visibility.clodo.dev/unsubscribe?email=sam%40example.com');
+    expect(sent[0].headers['List-Unsubscribe']).toContain('https://visibility.clodo.dev/unsubscribe');
+  });
+
+  it('reads the same whether the base was stored with a trailing slash or without', async () => {
+    const key = await setUpBeeline();
+    expect((await admin('PUT', '/beeline', { unsubscribeBase: `${MAIL}/` })).status).toBe(200);
+    await sendEvent(key, 'user.signup', { email: 'sam@example.com' });
+    await deliver();
+    expect(sent[0].htmlContent).toContain(`${MAIL}/unsubscribe?email=`);
+    expect(sent[0].htmlContent).not.toContain('//unsubscribe');
+  });
+
+  it('can be cleared, and goes back to Visibility\'s', async () => {
+    const key = await setUpBeeline();
+    await admin('PUT', '/beeline', { unsubscribeBase: MAIL });
+    expect((await admin('PUT', '/beeline', { unsubscribeBase: null })).status).toBe(200);
+    expect((await admin('GET', '/beeline')).body.data.unsubscribeBase).toBe('https://visibility.clodo.dev');
+    await sendEvent(key, 'user.signup', { email: 'sam@example.com' });
+    await deliver();
+    expect(sent[0].htmlContent).toContain('https://visibility.clodo.dev/unsubscribe');
+  });
+
+  it('must be a full https address, and is not Visibility\'s to set', async () => {
+    await admin('POST', '', SETTINGS);
+    expect((await admin('PUT', '/beeline', { unsubscribeBase: 'mail.tryklaros.com' })).status).toBe(400);
+    expect((await admin('PUT', '/beeline', { unsubscribeBase: 'http://mail.tryklaros.com' })).status).toBe(400);
+    const refused = await admin('PUT', '/visibility', { unsubscribeBase: MAIL });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toMatch(/part of its emails/);
+  });
+
+  it('answers on whichever host the link was opened on', async () => {
+    const open = (host: string, method = 'GET') =>
+      worker.fetch(new Request(`https://${host}/unsubscribe?email=sam%40example.com`, { method }), env, createMockCtx());
+
+    const page = await open('mail.tryklaros.com');
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    // A relative form action, so the click posts back to the host that served it.
+    expect(html).toContain('action="/unsubscribe?email=');
+    expect(html).not.toMatch(/https:\/\/[a-z.]*clodo\.dev/);
+
+    expect((await open('mail.tryklaros.com', 'POST')).status).toBe(200);
+    const { isUnsubscribed } = await import('../../src/routes/gdpr');
+    expect(await isUnsubscribed(env, 'sam@example.com')).toBe(true);
+  });
+});
+
+describe("a brand sending from its own provider account", () => {
+  /** What key the provider was called with, per request. */
+  function captureKeys() {
+    const keys: string[] = [];
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (String(url).includes('dns-query')) return Response.json({ Answer: [{ type: 15, data: '10 mx.example.com' }] });
+      if (String(url).includes('brevo')) {
+        keys.push(String(new Headers(init?.headers).get('api-key')));
+        sent.push(JSON.parse(String(init?.body)));
+      }
+      return Response.json({ messageId: `<provider-${sent.length}>` });
+    });
+    return keys;
+  }
+
+  it('uses the key named after its slug, not the shared one', async () => {
+    env.EMAIL_API_KEY = 'shared-key';
+    env.EMAIL_API_KEY_BEELINE = 'beeline-own-key';
+    const key = await setUpBeeline();
+    const keys = captureKeys();
+    await sendEvent(key, 'user.signup', { email: 'sam@example.com' });
+    expect(await deliver()).toBe(1);
+    expect(keys).toEqual(['beeline-own-key']);
+  });
+
+  it('falls back to the shared key when it has none of its own', async () => {
+    env.EMAIL_API_KEY = 'shared-key';
+    delete env.EMAIL_API_KEY_BEELINE;
+    const key = await setUpBeeline();
+    const keys = captureKeys();
+    await sendEvent(key, 'user.signup', { email: 'sam@example.com' });
+    expect(await deliver()).toBe(1);
+    expect(keys).toEqual(['shared-key']);
+  });
+
+  it('can send on its own key with no shared key set at all', async () => {
+    delete env.EMAIL_API_KEY;
+    env.EMAIL_API_KEY_BEELINE = 'beeline-own-key';
+    const key = await setUpBeeline();
+    const keys = captureKeys();
+    await sendEvent(key, 'user.signup', { email: 'sam@example.com' });
+    expect(await deliver()).toBe(1);
+    expect(keys).toEqual(['beeline-own-key']);
+  });
+
+  it("leaves Visibility on the shared key", async () => {
+    env.EMAIL_API_KEY = 'shared-key';
+    env.EMAIL_API_KEY_BEELINE = 'beeline-own-key';
+    const keys = captureKeys();
+    await enrollInSequences(env, 'sam@example.com', 'user.signup', { firstName: 'Sam' });
+    await deliver();
+    expect(keys.length).toBeGreaterThan(0);
+    expect(new Set(keys)).toEqual(new Set(['shared-key']));
   });
 });

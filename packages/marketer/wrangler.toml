@@ -5,9 +5,17 @@ compatibility_date = "2024-09-23"
 # Emails link to https://visibility.clodo.dev/unsubscribe. visibility-analytics
 # owns visibility.clodo.dev/*, so claim only that path. workers_dev must stay on
 # explicitly: declaring routes turns it off, and webhooks use that hostname.
+#
+# mail.tryklaros.com is the same for brands sending from tryklaros.com: their
+# unsubscribe page, on the domain their emails come from, rather than naming
+# clodo.dev in mail about something else (see brands.unsubscribe_base,
+# migration 0029). glitr.tryklaros.com cannot serve it — swarna-worker holds
+# that hostname as a custom domain, which takes the whole host — so this is a
+# hostname of our own on the same registrable domain.
 workers_dev = true
 routes = [
-  { pattern = "visibility.clodo.dev/unsubscribe*", zone_name = "clodo.dev" }
+  { pattern = "visibility.clodo.dev/unsubscribe*", zone_name = "clodo.dev" },
+  { pattern = "mail.tryklaros.com/unsubscribe*", zone_name = "tryklaros.com" }
 ]
 
 # ─── D1 Database (marketing-specific) ────────────────────────────────────────
