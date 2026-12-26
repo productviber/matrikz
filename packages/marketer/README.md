@@ -62,7 +62,7 @@ Emails can use `{{firstName}}` or any other field from the event, `{{firstName|t
 
 **Results** (`GET /api/admin/brands/:slug/results?days=90`) counts people emailed, what happened to each email, and who signed up or bought afterwards, including others at a company that was emailed. A click on Unsubscribe is not counted as a click. An email counts as arrived or refused only when Brevo has said so; one with no report is left out of percentages, not counted as unopened. Brevo's webhook records this as it happens. For older emails, "Load past results" on the page reads Brevo's own log through `POST /api/admin/emails/history` (send back the `cursor` until it is `null`; repeating it is safe, and it sends nothing and changes no contacts). Replies are counted only if Brevo is set up to receive them.
 
-Apply migrations `0024_brands.sql`, `0025_email_outcomes.sql` and `0026_unsubscribe_clicks.sql` before deploying the code that needs them. 0025 also corrects emails marked "failed" between May and December 2026 that had in fact been sent, and 0026 stops earlier clicks on Unsubscribe from counting as interest. Before going back to code older than that, pause every other brand: the older code would send their emails under Visibility's name.
+Apply migrations `0024_brands.sql`, `0025_email_outcomes.sql`, `0026_unsubscribe_clicks.sql` and `0027_clodo_subjects.sql` before deploying the code that needs them. 0025 also corrects emails marked "failed" between May and December 2026 that had in fact been sent, and 0026 stops earlier clicks on Unsubscribe from counting as interest. Before going back to code older than that, pause every other brand: the older code would send their emails under Visibility's name.
 
 ## Agentic API (`/api/agentic/*`)
 

@@ -154,9 +154,9 @@ const BUILT_IN_TEMPLATES: Record<string, string> = {
   `,
   'onboarding-welcome': `
     <div style="${EMAIL_STYLES.CONTAINER}">
-      <h2 style="${EMAIL_STYLES.HEADING}">Welcome to Visibility! \uD83D\uDE80</h2>
+      <h2 style="${EMAIL_STYLES.HEADING}">Welcome to Clodo! \uD83D\uDE80</h2>
       <p>Hi there,</p>
-      <p>{{planIntro}} Here's how to get the most out of Visibility:</p>
+      <p>{{planIntro}} Here's how to get the most out of Clodo:</p>
       <ol>
         <li><strong>Pick your site</strong> \u2014 Open your dashboard and choose the site to analyze</li>
         <li><strong>See your real data</strong> \u2014 It comes straight from your Google Search Console</li>
@@ -186,7 +186,7 @@ const BUILT_IN_TEMPLATES: Record<string, string> = {
     <div style="${EMAIL_STYLES.CONTAINER}">
       <h2 style="${EMAIL_STYLES.HEADING}">Your first insights are ready \uD83D\uDCCA</h2>
       <p>Hi there,</p>
-      <p>By now, Visibility has been analyzing your site for a few days. Check your dashboard for:</p>
+      <p>By now, Clodo has been analyzing your site for a few days. Check your dashboard for:</p>
       <ul>
         <li>Your <strong>SEO Health Score</strong></li>
         <li><strong>Top opportunities</strong> \u2014 pages with quick-win potential</li>
@@ -201,7 +201,7 @@ const BUILT_IN_TEMPLATES: Record<string, string> = {
     <div style="${EMAIL_STYLES.CONTAINER}">
       <h2 style="${EMAIL_STYLES.HEADING}">Pro tips from power users \uD83D\uDCA1</h2>
       <p>Hi there,</p>
-      <p>You've been using Visibility for a week! Here are tips from our top users:</p>
+      <p>You've been using Clodo for a week! Here are tips from our top users:</p>
       <ul>
         <li><strong>Set up weekly reports</strong> \u2014 Track your progress automatically</li>
         <li><strong>Use the AI assistant</strong> \u2014 Ask it about any metric for deeper analysis</li>
@@ -230,9 +230,9 @@ const BUILT_IN_TEMPLATES: Record<string, string> = {
   `,
   'welcome-signup': `
     <div style="${EMAIL_STYLES.CONTAINER}">
-      <h2 style="${EMAIL_STYLES.HEADING}">Welcome to Visibility \uD83D\uDC4B</h2>
+      <h2 style="${EMAIL_STYLES.HEADING}">Welcome to Clodo \uD83D\uDC4B</h2>
       <p>Hi there,</p>
-      <p>Thanks for signing up! Visibility gives you real-time insights into your search engine performance.</p>
+      <p>Thanks for signing up! Clodo gives you real-time insights into your search engine performance.</p>
       <p>Here's what you can do right now:</p>
       <ol>
         <li><strong>Connect your Google Search Console</strong></li>
@@ -274,7 +274,7 @@ const BUILT_IN_TEMPLATES: Record<string, string> = {
     <div style="${EMAIL_STYLES.CONTAINER}">
       <h2 style="${EMAIL_STYLES.HEADING}">We miss you \uD83D\uDC4B</h2>
       <p>Hi there,</p>
-      <p>We noticed your Visibility subscription has ended. Here's what's new since you left:</p>
+      <p>We noticed your Clodo subscription has ended. Here's what's new since you left:</p>
       <ul>
         <li>New AI-powered content recommendations</li>
         <li>Improved keyword tracking accuracy</li>
@@ -341,14 +341,14 @@ const BUILT_IN_TEMPLATES: Record<string, string> = {
       <h2 style="${EMAIL_STYLES.HEADING}">Still interested? Pick up where you left off \uD83D\uDCCA</h2>
       <p>Hi there,</p>
       <p>You recently explored an SEO insights report and clicked to learn more, but didn't finish signing up.</p>
-      <p>Here's what you'll unlock with a free Visibility account:</p>
+      <p>Here's what you'll unlock with a free Clodo account:</p>
       <ul>
         <li><strong>Real-time SEO Pulse</strong> \u2014 Daily health score for your site</li>
         <li><strong>AI-powered recommendations</strong> \u2014 Prioritized fixes for maximum impact</li>
         <li><strong>Google Search Console integration</strong> \u2014 All your data in one dashboard</li>
       </ul>
       <p><a href="${APP_URLS.COCKPIT}" style="${EMAIL_STYLES.CTA_PRIMARY}">Create Your Free Account \u2192</a></p>
-      <p style="${EMAIL_STYLES.SMALL_PRINT}">You received this because you interacted with a shared Visibility report.</p>
+      <p style="${EMAIL_STYLES.SMALL_PRINT}">You received this because you interacted with a shared Clodo report.</p>
       <p style="${EMAIL_STYLES.FOOTER}">${EMAIL_STYLES.SIGN_OFF}</p>
       {{unsubscribe}}
     </div>
@@ -357,7 +357,7 @@ const BUILT_IN_TEMPLATES: Record<string, string> = {
     <div style="${EMAIL_STYLES.CONTAINER}">
       <h2 style="${EMAIL_STYLES.HEADING}">Someone you shared with just signed up! \uD83C\uDF89</h2>
       <p>Hi there,</p>
-      <p>Great news \u2014 a person who viewed your shared insights (link <code>{{token}}</code>) has created a Visibility account.</p>
+      <p>Great news \u2014 a person who viewed your shared insights (link <code>{{token}}</code>) has created a Clodo account.</p>
       <p>Your share stats:</p>
       <table style="${EMAIL_STYLES.TABLE}">
         <tr><td style="${EMAIL_STYLES.TABLE_CELL}"><strong>Total Shares</strong></td><td style="${EMAIL_STYLES.TABLE_CELL}">{{totalShares}}</td></tr>

@@ -833,9 +833,9 @@ export const EMAIL_STYLES = {
   TABLE_CELL: 'padding: 8px; border-bottom: 1px solid #eee;',
   TABLE_CELL_LAST: 'padding: 8px;',
   SMALL_PRINT: 'font-size: 14px; color: #888;',
-  SIGN_OFF: '— The AXEO Team',
-  SIGN_OFF_PERSONAL: '— Alex from AXEO',
-  SIGN_OFF_AFFILIATE: '— The AXEO Affiliate Program',
+  SIGN_OFF: '— The Clodo Team',
+  SIGN_OFF_PERSONAL: '— Alex from Clodo',
+  SIGN_OFF_AFFILIATE: '— The Clodo Affiliate Program',
 } as const;
 
 // ─── Internationalization (i18n) Message Catalog ────────────────────────────
@@ -915,9 +915,9 @@ export const MESSAGES = {
   // ── Email Template Copy ──
   email: {
     greeting: 'Hi there,',
-    genericBody: 'Thank you for being part of AXEO.',
-    onboardingWelcomeTitle: 'Welcome to AXEO! 🚀',
-    onboardingWelcomeBody: (plan: string) => `You've just unlocked the <strong>${plan}</strong> plan. Here's how to get the most out of Visibility:`,
+    genericBody: 'Thank you for being part of Clodo.',
+    onboardingWelcomeTitle: 'Welcome to Clodo! 🚀',
+    onboardingWelcomeBody: (plan: string) => `You've just unlocked the <strong>${plan}</strong> plan. Here's how to get the most out of Clodo:`,
     onboardingStep1: 'Connect your site',
     onboardingStep1Detail: 'Add your domain in the Dashboard',
     onboardingStep2: 'Link Google Search Console',
@@ -931,13 +931,13 @@ export const MESSAGES = {
     day1Step2: 'Authorize Google Search Console access',
     day1Body2: "That's it! We'll start analyzing your SEO health immediately.",
     day3Title: 'Your first insights are ready 📊',
-    day3Body: 'By now, Visibility has been analyzing your site for a few days. Check your dashboard for:',
+    day3Body: 'By now, Clodo has been analyzing your site for a few days. Check your dashboard for:',
     day3Item1: 'Your <strong>SEO Health Score</strong>',
     day3Item2: '<strong>Top opportunities</strong> — pages with quick-win potential',
     day3Item3: '<strong>Action items</strong> — prioritized fixes for maximum impact',
     ctaInsights: 'See Your Insights →',
     day7Title: 'Pro tips from power users 💡',
-    day7Body: "You've been using AXEO for a week! Here are tips from our top users:",
+    day7Body: "You've been using Clodo for a week! Here are tips from our top users:",
     day7Tip1: '<strong>Set up weekly reports</strong> — Track your progress automatically',
     day7Tip2: '<strong>Use the AI assistant</strong> — Ask it about any metric for deeper analysis',
     day7Tip3: '<strong>Share reports</strong> — Send SEO snapshots to your team or clients',
@@ -949,8 +949,8 @@ export const MESSAGES = {
     labelCommission: 'Your Commission',
     labelTotalEarnings: 'Total Earnings',
     ctaAffiliateDashboard: 'View Your Dashboard →',
-    welcomeTitle: 'Welcome to AXEO 👋',
-    welcomeBody: 'Thanks for signing up! AXEO gives you real-time insights into your search engine performance.',
+    welcomeTitle: 'Welcome to Clodo 👋',
+    welcomeBody: 'Thanks for signing up! Clodo gives you real-time insights into your search engine performance.',
     welcomeWhat: "Here's what you can do right now:",
     welcomeStep1: 'Connect your Google Search Console',
     welcomeStep2: 'Check your SEO Pulse',
@@ -968,7 +968,7 @@ export const MESSAGES = {
     welcomeDay3Tip3: '<strong>Share reports with their team</strong> — Alignment drives results',
     ctaPlans: 'See our plans →',
     winbackDay1Title: 'We miss you 👋',
-    winbackDay1Body: "We noticed your AXEO subscription has ended. Here's what's new since you left:",
+    winbackDay1Body: "We noticed your Clodo subscription has ended. Here's what's new since you left:",
     winbackDay1Item1: 'New AI-powered content recommendations',
     winbackDay1Item2: 'Improved keyword tracking accuracy',
     winbackDay1Item3: 'Faster dashboard loading',
@@ -1111,7 +1111,7 @@ export const COMPLIANCE = {
  *   BRAND_NAME, BRAND_PRODUCT, BRAND_TAGLINE, BRAND_DOMAIN
  */
 export const BRAND = {
-  NAME: 'AXEO',
+  NAME: 'Clodo',
   PRODUCT: 'Visibility',
   TAGLINE: 'Free SEO intelligence for modern teams',
   DOMAIN: 'visibility.clodo.dev',

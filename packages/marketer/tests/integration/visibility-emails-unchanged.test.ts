@@ -42,7 +42,7 @@ type Send = { id: number; template_key: string; sequence_id: number };
 
 /** Send these now and return what the provider received, by template key. */
 async function deliver(sends: Send[]): Promise<Map<string, any>> {
-  const env = db.env({ FROM_EMAIL: 'product@clodo.dev', FROM_NAME: 'Alex from AXEO' });
+  const env = db.env({ FROM_EMAIL: 'product@clodo.dev', FROM_NAME: 'Alex from Clodo' });
   for (const send of sends) {
     await env.KV_MARKETING.put(`email-ctx:${CONTACT}:${send.sequence_id}`, JSON.stringify(CONTEXT));
   }

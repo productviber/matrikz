@@ -158,7 +158,7 @@ describe('email', () => {
 
     it('generates personalSignOff', () => {
       const result = prepareTemplateContext({ ...baseContext }, 'cold-outreach-step1');
-      expect(result.personalSignOff).toBe('— Alex from AXEO');
+      expect(result.personalSignOff).toBe('— Alex from Clodo');
     });
 
     it('generates bodyVariant for step1', () => {

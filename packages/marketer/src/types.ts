@@ -963,7 +963,7 @@ export const DEFAULT_SEQUENCES: SequenceDefinition[] = [
     name: 'Post-Purchase Onboarding',
     triggerEvent: 'user.converted',
     steps: [
-      { subject: 'Welcome to Visibility! Here is your quick-start guide', templateKey: 'onboarding-welcome', delaySeconds: 0 },
+      { subject: 'Welcome to Clodo! Here is your quick-start guide', templateKey: 'onboarding-welcome', delaySeconds: 0 },
       { subject: 'Day 1: Set up your first site in 2 minutes', templateKey: 'onboarding-day1', delaySeconds: 86_400 },
       { subject: 'Day 3: Your first insights are ready', templateKey: 'onboarding-day3', delaySeconds: 259_200 },
       { subject: 'Day 7: Pro tips from power users', templateKey: 'onboarding-day7', delaySeconds: 604_800 },
@@ -980,7 +980,7 @@ export const DEFAULT_SEQUENCES: SequenceDefinition[] = [
     name: 'Welcome Sequence',
     triggerEvent: 'user.signup',
     steps: [
-      { subject: 'Welcome to Visibility - let us get started', templateKey: 'welcome-signup', delaySeconds: 0 },
+      { subject: 'Welcome to Clodo - let us get started', templateKey: 'welcome-signup', delaySeconds: 0 },
       { subject: 'Day 1: Your first SEO check', templateKey: 'welcome-day1', delaySeconds: 86_400 },
       { subject: 'Day 3: Tips that top users love', templateKey: 'welcome-day3', delaySeconds: 259_200 },
     ],
