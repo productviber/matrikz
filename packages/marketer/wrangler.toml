@@ -54,6 +54,8 @@ crons = ["*/5 * * * *"]
 EMAIL_PROVIDER = "brevo"
 FROM_EMAIL = "product@clodo.dev"
 FROM_NAME = "Alex from Clodo"
+# Postal address shown in the site-findings cold email. While empty, that email is not sent.
+POSTAL_ADDRESS = ""
 ENVIRONMENT = "production"
 ALLOWED_ORIGIN = "https://visibility.clodo.dev"
 PAYOUT_PROVIDER = "stub"

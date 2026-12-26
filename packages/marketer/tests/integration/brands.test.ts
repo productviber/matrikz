@@ -432,7 +432,7 @@ describe("editing Visibility's emails", () => {
 
   it('can be previewed, every one of them', async () => {
     const { emails } = (await admin('GET', '/visibility/emails')).body.data;
-    expect(emails).toHaveLength(21);
+    expect(emails).toHaveLength(22);
     for (const { key } of emails) {
       const preview = await admin('POST', `/visibility/emails/${key}/preview`, {});
       expect(preview.status, key).toBe(200);

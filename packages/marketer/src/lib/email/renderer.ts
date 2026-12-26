@@ -1,5 +1,6 @@
 import type { Env } from '../../types';
 import { APP_URLS, EMAIL_CONFIG, EMAIL_STYLES, MESSAGES } from '../../constants';
+import { SITE_FINDINGS_HTML, SITE_FINDINGS_TEMPLATE } from './site-findings';
 
 /**
  * Simple template renderer. Uses the edited copy when there is one, then R2, then
@@ -143,6 +144,7 @@ export function unsubscribeFooter(to: string): string {
 }
 
 const BUILT_IN_TEMPLATES: Record<string, string> = {
+  [SITE_FINDINGS_TEMPLATE]: SITE_FINDINGS_HTML,
   generic: `
     <div style="${EMAIL_STYLES.CONTAINER}">
       <h2 style="${EMAIL_STYLES.HEADING}">{{subject}}</h2>
