@@ -1088,38 +1088,34 @@ export function isPersonalEmail(email: string): boolean {
 }
 
 /**
- * Addresses that belong to a function, not a person - never enroll in cold outreach.
+ * Addresses we do not send cold outreach to, whatever else is known about them.
  *
- * These are guesses, not contacts. Of the 3,681 addresses emailed up to December
- * 2026, 3,122 were one of these and 36 looked like a named person; `hello@` alone
- * was 2,056 addresses and 3,434 of the 4,011 bounces. The ones that do exist are
- * shared inboxes, which is why nine months of sending produced no replies.
+ * Not "shared" addresses as a class. The send history to December 2026 says a
+ * shared address is no worse than a personal one: of the people emailed,
+ * support@, info@, contact@, sales@ and team@ refused 50 of 880 (6%), against
+ * 49 of 567 (9%) for people's own addresses.
  *
- * `privacy@`, `legal@`, `abuse@` and `security@` are worse than useless: they are
- * where a recipient reports unsolicited mail.
+ * These are different. Some are where a company receives a complaint about
+ * unsolicited mail, which is not somewhere to send unsolicited mail: they
+ * refused 34 of 129 (26%). The rest are automated and cannot be replied to.
  */
-export const ROLE_EMAIL_LOCALPARTS: ReadonlySet<string> = new Set([
-  'hello', 'hi', 'hey', 'info', 'information', 'contact', 'contactus', 'enquiry',
-  'enquiries', 'inquiry', 'inquiries', 'support', 'help', 'helpdesk', 'service',
-  'customerservice', 'care', 'team', 'office', 'admin', 'administrator',
-  'webmaster', 'postmaster', 'hostmaster', 'sysadmin', 'root',
-  'sales', 'marketing', 'press', 'media', 'pr', 'partners', 'partnerships',
-  'billing', 'accounts', 'accounting', 'finance', 'invoice', 'invoices',
-  'careers', 'jobs', 'recruitment', 'hr', 'apply',
+export const DO_NOT_CONTACT_LOCALPARTS: ReadonlySet<string> = new Set([
+  // Where unsolicited mail gets reported.
   'privacy', 'legal', 'compliance', 'dpo', 'gdpr', 'abuse', 'security',
+  // Nobody reads these.
   'noreply', 'no-reply', 'donotreply', 'do-not-reply', 'mailer-daemon', 'bounce',
-  'newsletter', 'subscribe', 'unsubscribe', 'feedback', 'general', 'mail', 'email',
+  'postmaster', 'hostmaster', 'unsubscribe',
 ]);
 
 /**
- * Check whether an address is a role account rather than a person.
- * Handles plus-addressing (`hello+tag@`) and separators (`contact.us@`).
+ * Check whether cold outreach must never go to this address.
+ * Handles plus-addressing (`privacy+x@`) and separators (`do.not.reply@`).
  */
-export function isRoleEmail(email: string): boolean {
+export function isDoNotContactAddress(email: string): boolean {
   const local = email.split('@')[0]?.toLowerCase().split('+')[0]?.trim();
   if (!local) return false;
-  if (ROLE_EMAIL_LOCALPARTS.has(local)) return true;
-  return ROLE_EMAIL_LOCALPARTS.has(local.replace(/[.\-_]/g, ''));
+  if (DO_NOT_CONTACT_LOCALPARTS.has(local)) return true;
+  return DO_NOT_CONTACT_LOCALPARTS.has(local.replace(/[.\-_]/g, ''));
 }
 
 /**

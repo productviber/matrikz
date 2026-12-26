@@ -17,6 +17,7 @@ import {
     loadVariantWeights,
     prepareTemplateContext,
 } from '../../src/lib/email';
+import { promoteVariantWinner } from '../../src/lib/email/ab';
 import { createMockKV } from '../helpers';
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -177,79 +178,77 @@ describe('recordVariantEngagement', () => {
         expect(data['subject:cold-outreach-step1']).toBeDefined();
     });
 
-    it('increments weight by +2 for open events', async () => {
-        // Start with a base entry
-        await recordVariantEngagement(kv, 'step1', 'subject', 0, 'send');
-        const before = JSON.parse(await kv.get('ab:variants:step1') as string);
-        const baseBefore = before['subject:step1'][0];
+    /** Sends needed before a variant's own rate replaces the even split. */
+    const FLOOR = 30;
 
+    async function send(times: number, variantType: 'subject' | 'body' = 'subject', idx = 0) {
+        for (let i = 0; i < times; i++) {
+            await recordVariantEngagement(kv, 'step1', variantType, idx, 'send');
+        }
+    }
+
+    const read = async () => JSON.parse(await kv.get('ab:variants:step1') as string);
+
+    it('counts sends, which is the denominator the weight needs', async () => {
+        await send(3);
+        const data = await read();
+        expect(data['subject:step1:sent'][0]).toBe(3);
+    });
+
+    it('scores a reply above a click above an open', async () => {
         await recordVariantEngagement(kv, 'step1', 'subject', 0, 'open');
-        const after = JSON.parse(await kv.get('ab:variants:step1') as string);
-        expect(after['subject:step1'][0]).toBe(baseBefore + 2);
+        await recordVariantEngagement(kv, 'step1', 'subject', 1, 'click');
+        await recordVariantEngagement(kv, 'step1', 'subject', 2, 'reply');
+        const score = (await read())['subject:step1:score'];
+        expect(score[0]).toBe(2);
+        expect(score[1]).toBe(5);
+        expect(score[2]).toBe(10);
     });
 
-    it('increments weight by +5 for click events', async () => {
-        await recordVariantEngagement(kv, 'step1', 'body', 0, 'send');
-        const before = JSON.parse(await kv.get('ab:variants:step1') as string);
-        const baseBefore = before['body:step1'][0];
-
-        await recordVariantEngagement(kv, 'step1', 'body', 0, 'click');
-        const after = JSON.parse(await kv.get('ab:variants:step1') as string);
-        expect(after['body:step1'][0]).toBe(baseBefore + 5);
+    it('holds every variant at an even weight until there is enough history', async () => {
+        await send(FLOOR - 1);
+        await recordVariantEngagement(kv, 'step1', 'subject', 0, 'reply');
+        expect((await read())['subject:step1'][0]).toBe(1);
     });
 
-    it('does not increment for send events (bump = 0)', async () => {
-        await recordVariantEngagement(kv, 'step1', 'subject', 0, 'send');
-        const first = JSON.parse(await kv.get('ab:variants:step1') as string);
-        const base0 = first['subject:step1'][0];
+    it('weighs a variant by its rate, not by how often it was sent', async () => {
+        // Rare but effective: 30 sends, 3 replies.
+        await send(FLOOR, 'subject', 0);
+        for (let i = 0; i < 3; i++) await recordVariantEngagement(kv, 'step1', 'subject', 0, 'reply');
 
-        await recordVariantEngagement(kv, 'step1', 'subject', 0, 'send');
-        const second = JSON.parse(await kv.get('ab:variants:step1') as string);
-        // Send bump is 0, base weight is 1, so second call should just stay
-        expect(second['subject:step1'][0]).toBe(base0);
+        // Sent far more often, and opened at the same count — a worse rate.
+        await send(FLOOR * 10, 'subject', 1);
+        for (let i = 0; i < 3; i++) await recordVariantEngagement(kv, 'step1', 'subject', 1, 'open');
+
+        const weights = (await read())['subject:step1'];
+        expect(weights[0]).toBeGreaterThan(weights[1]);
     });
 
-    it('auto-extends array for new variant indices', async () => {
+    it('auto-extends arrays for new variant indices', async () => {
         await recordVariantEngagement(kv, 'step1', 'subject', 3, 'open');
-        const data = JSON.parse(await kv.get('ab:variants:step1') as string);
-        // Should have at least 4 entries (indices 0-3)
+        const data = await read();
         expect(data['subject:step1'].length).toBeGreaterThanOrEqual(4);
-        // Index 3 should have base(1) + open(2) = 3
-        expect(data['subject:step1'][3]).toBe(3);
-        // Earlier indices should be base weight (1)
-        expect(data['subject:step1'][0]).toBe(1);
+        expect(data['subject:step1:score'][3]).toBe(2);
+        expect(data['subject:step1:score'][0]).toBe(0);
     });
 
     it('separates subject and body tracking', async () => {
         await recordVariantEngagement(kv, 'step1', 'subject', 0, 'click');
         await recordVariantEngagement(kv, 'step1', 'body', 0, 'open');
-        const data = JSON.parse(await kv.get('ab:variants:step1') as string);
-        // subject gets +5 (click), body gets +2 (open), both + base 1
-        expect(data['subject:step1'][0]).toBe(6);
-        expect(data['body:step1'][0]).toBe(3);
+        const data = await read();
+        expect(data['subject:step1:score'][0]).toBe(5);
+        expect(data['body:step1:score'][0]).toBe(2);
     });
 
-    it('increments weight by +10 for reply events', async () => {
-        await recordVariantEngagement(kv, 'step1', 'subject', 0, 'send');
-        const before = JSON.parse(await kv.get('ab:variants:step1') as string);
-        const baseBefore = before['subject:step1'][0];
+    it('leaves a promoted pool alone, but keeps counting underneath it', async () => {
+        await promoteVariantWinner(kv, 'step1', 'subject', 1, 3);
+        await send(FLOOR, 'subject', 0);
+        for (let i = 0; i < FLOOR; i++) await recordVariantEngagement(kv, 'step1', 'subject', 0, 'reply');
 
-        await recordVariantEngagement(kv, 'step1', 'subject', 0, 'reply');
-        const after = JSON.parse(await kv.get('ab:variants:step1') as string);
-        expect(after['subject:step1'][0]).toBe(baseBefore + 10);
-    });
-
-    it('reply weight is highest engagement signal', async () => {
-        await recordVariantEngagement(kv, 'step1', 'body', 0, 'reply');
-        const replyData = JSON.parse(await kv.get('ab:variants:step1') as string);
-        const replyWeight = replyData['body:step1'][0]; // base(1) + reply(10) = 11
-
-        const kv2 = createMockKV();
-        await recordVariantEngagement(kv2, 'step1', 'body', 0, 'click');
-        const clickData = JSON.parse(await kv2.get('ab:variants:step1') as string);
-        const clickWeight = clickData['body:step1'][0]; // base(1) + click(5) = 6
-
-        expect(replyWeight).toBeGreaterThan(clickWeight);
+        const data = await read();
+        expect(data['subject:step1'][1]).toBe(9);
+        expect(data['subject:step1'][0]).toBe(1);
+        expect(data['subject:step1:score'][0]).toBe(FLOOR * 10);
     });
 });
 

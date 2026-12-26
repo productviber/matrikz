@@ -109,7 +109,7 @@ describe('Brevo feedback', () => {
         env = createMockEnv({ ENVIRONMENT: 'production' } as any);
         env.DB.onQuery(/FROM email_sends es\s+JOIN email_steps est/i, () => [dueRow('lead@example.co.uk')]);
         env.DB.onQuery(/FROM telemetry_channel_daily/, () => [{ delivered: 19, bounced }]);
-        await env.KV_MARKETING.put('email-ctx:lead@example.co.uk:cold-outreach', JSON.stringify({ domain: 'example.co.uk' }));
+        await env.KV_MARKETING.put('email-ctx:lead@example.co.uk:cold-outreach', coldContext('example.co.uk'));
         expect(await brevoCalls(() => processDueEmails(env as any, 10))).toBe(sends);
       } finally {
         vi.useRealTimers();
@@ -121,7 +121,7 @@ describe('Brevo feedback', () => {
     env = createMockEnv({ ENVIRONMENT: 'production' } as any);
     env.DB.onQuery(/FROM email_sends es\s+JOIN email_steps est/i, () => [dueRow('lead@example.com')]);
     env.DB.onQuery(/FROM suppression_list/, () => [{ id: 1 }]);
-    await env.KV_MARKETING.put('email-ctx:lead@example.com:cold-outreach', JSON.stringify({ domain: 'example.com' }));
+    await env.KV_MARKETING.put('email-ctx:lead@example.com:cold-outreach', coldContext('example.com'));
     expect(await brevoCalls(() => processDueEmails(env as any, 10, { force: true }))).toBe(0);
     expect(queries(/SET status = 'cancelled', error = 'suppressed'/)).toHaveLength(1);
   });
@@ -155,6 +155,20 @@ describe('Brevo feedback', () => {
     });
   });
 });
+
+/** Everything cold copy states as fact, so a send is held back only for the reason under test. */
+function coldContext(domain: string) {
+  return JSON.stringify({
+    domain,
+    companyName: 'Example Co',
+    auditScore: 62,
+    auditGrade: 'C',
+    issueCount: 7,
+    passCount: 11,
+    primaryTopic: 'widgets',
+    angles: [{ type: 'technical', hook: 'Slow pages', detail: 'Compress images' }],
+  });
+}
 
 function dueRow(contact_email: string) {
   return {

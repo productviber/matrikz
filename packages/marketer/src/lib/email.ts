@@ -21,7 +21,7 @@ import {
 import { query, queryOne, execute, now } from './db';
 import { runWithConcurrency } from './concurrency';
 import { isUnsubscribed } from '../routes/gdpr';
-import { addSuppression, hasBounced, isSuppressed } from './suppression';
+import { addSuppression, hasOnlyEverBounced, isSuppressed } from './suppression';
 import { loadDailyDeliverability } from './deliverability';
 import { executeSecondaryChannels } from './channel-orchestrator';
 import { getSubjectAllActiveChannels } from './growth/context';
@@ -36,7 +36,7 @@ import {
   prepareWarmTemplateContext,
   MISSING_SUBJECT_KEYS,
 } from './email/context';
-import { interpolate, renderTemplate } from './email/renderer';
+import { builtInTemplate, interpolate, listPlaceholders, renderTemplate } from './email/renderer';
 import { brandPlaceholders, cleanSubject, composeBrandEmail } from './email/brand-email';
 import { sendWithProvider } from './email/provider';
 import { getBrandContact } from './brand-contacts';
@@ -391,36 +391,51 @@ type DueSend = EmailSendRow & {
 
 /** Works out Visibility's subject and template values, including A/B variants and AI personalisation. */
 /**
- * Values a cold email's copy states as fact, so an absent one leaves a hole in a
- * sentence: "Avec is losing visibility on  fixable issues". Zero is a real value
- * and passes. Optional blocks (capability hook, audited pages) are not listed.
+ * Placeholders a template is allowed to render as nothing.
+ *
+ * Either the renderer fills them in itself, or the copy is written so the
+ * sentence still reads when they are absent — an optional block on its own line,
+ * not a value quoted mid-sentence.
  */
-const COLD_REQUIRED_CONTEXT = ['companyName', 'domain', 'auditScore', 'auditGrade', 'issueCount', 'passCount'] as const;
+const MAY_BE_EMPTY: ReadonlySet<string> = new Set([
+  // Supplied by renderTemplate, not by the prospect context.
+  'unsubscribe', 'unsubscribeUrl', 'unsubscribeLink', 'planIntro', 'subject', 'to', 'email',
+  // Blocks that stand alone, so an empty one simply does not appear.
+  'capabilityHookBlock', 'auditedPagesHeadline', 'contactNameGreeting', 'aiPersonalizationOpening',
+]);
 
 /**
  * Placeholders this email would send empty, or values it should not state.
  * A non-empty result means the email must not go out as it stands.
  */
 export function visibilityEmailGaps(
+  templateKey: string,
   isColdOutreach: boolean,
   context: Record<string, unknown>,
 ): string[] {
   const gaps = new Set<string>();
+  const isEmpty = (value: unknown) =>
+    value === undefined || value === null || String(value).trim() === '';
 
+  // A hole in the subject line, recorded when the variant was filled in.
   for (const key of (context[MISSING_SUBJECT_KEYS] as string[] | undefined) ?? []) {
     gaps.add(key);
   }
 
-  if (isColdOutreach) {
-    for (const key of COLD_REQUIRED_CONTEXT) {
-      const value = context[key];
-      if (value === undefined || value === null || String(value).trim() === '') gaps.add(key);
+  // What the body states, read off the template rather than kept in a list
+  // beside it: a list drifts, and the templates are what actually goes out.
+  const template = builtInTemplate(templateKey);
+  if (template) {
+    for (const { key, hasFallback } of listPlaceholders(template)) {
+      if (hasFallback || MAY_BE_EMPTY.has(key)) continue;
+      if (isEmpty(context[key])) gaps.add(key);
     }
-    // Belt and braces: discovery is gated too, but a name can also arrive from
-    // a KV context stored before that gate existed.
-    if (context.companyName !== undefined && cleanCompanyName(context.companyName) === null) {
-      gaps.add('companyName');
-    }
+  }
+
+  // Belt and braces: discovery is gated too, but a name can also arrive from a
+  // KV context stored before that gate existed.
+  if (isColdOutreach && context.companyName !== undefined && cleanCompanyName(context.companyName) === null) {
+    gaps.add('companyName');
   }
 
   return [...gaps];
@@ -507,7 +522,7 @@ async function composeVisibilityEmail(
 
   // Collapses the double space an absent value used to leave behind. The gap
   // check below is what stops the email; this only tidies what does go out.
-  return { subject: cleanSubject(subject), context, missing: visibilityEmailGaps(isColdOutreach, context) };
+  return { subject: cleanSubject(subject), context, missing: visibilityEmailGaps(send.template_key, isColdOutreach, context) };
 }
 
 /**
@@ -668,10 +683,11 @@ async function processDueEmailsForBrand(
         return false;
       }
 
-      // An address that has already been refused does not start accepting mail
+      // An address that has only ever refused us does not start accepting mail
       // because we tried again: 2,262 of the sends to date went to one that had
-      // bounced, and 2,248 bounced a second time. Suppress it and stop.
-      if (await hasBounced(env.DB, send.contact_email)) {
+      // bounced, and 2,248 bounced a second time. Suppress it and stop. One that
+      // has taken delivery before is left alone — that bounce was transient.
+      if (await hasOnlyEverBounced(env.DB, send.contact_email)) {
         console.log(`[Email] Not sending ${send.id}: ${send.contact_email} has bounced before`);
         await addSuppression(env.DB, send.contact_email, 'hard_bounce', 'admin', { via: 'prior_bounce_on_send' });
         await execute(
@@ -818,6 +834,19 @@ async function processDueEmailsForBrand(
           send.id,
         ],
       );
+
+      // The denominator for the A/B weights. Without it a variant's weight was
+      // a bare count of reactions, so whichever had been sent most won.
+      try {
+        if (subjectVariantIdx !== null) {
+          await recordVariantEngagement(env.KV_MARKETING, send.template_key, 'subject', subjectVariantIdx, 'send', framingTier);
+        }
+        if (bodyVariantIdx !== null) {
+          await recordVariantEngagement(env.KV_MARKETING, send.template_key, 'body', bodyVariantIdx, 'send', framingTier);
+        }
+      } catch (abErr) {
+        console.warn(`[Email] Variant send tally failed for ${send.id}:`, abErr instanceof Error ? abErr.message : abErr);
+      }
 
       const tenantId = typeof context.tenantId === 'string' && context.tenantId.trim().length > 0
         ? context.tenantId.trim()

@@ -71,6 +71,47 @@ describe('handleProspectDiscovered()', () => {
 
   // ─── Personal email filtering ───────────────────────────────────────
 
+  describe('address filtering', () => {
+    /** No contact row written means the prospect was never taken on. */
+    const enrolled = () => env.DB._queries.filter((q: any) => q.sql.includes('marketing_contacts')).length > 0;
+
+    it('skips an address assembled from the domain', async () => {
+      await handleProspectDiscovered(
+        env as any,
+        { ...baseProspect, contactEmail: 'hello@acme.com', addressSource: 'guessed' },
+        timestamp,
+      );
+      expect(enrolled()).toBe(false);
+    });
+
+    it('takes on the same address when it was found published', async () => {
+      await handleProspectDiscovered(
+        env as any,
+        { ...baseProspect, contactEmail: 'hello@acme.com', addressSource: 'published' },
+        timestamp,
+      );
+      expect(enrolled()).toBe(true);
+    });
+
+    it('takes on an address when nothing says how it was obtained', async () => {
+      await handleProspectDiscovered(
+        env as any,
+        { ...baseProspect, contactEmail: 'support@acme.com' },
+        timestamp,
+      );
+      expect(enrolled()).toBe(true);
+    });
+
+    it('skips an inbox that receives complaints, however it was obtained', async () => {
+      await handleProspectDiscovered(
+        env as any,
+        { ...baseProspect, contactEmail: 'privacy@acme.com', addressSource: 'published' },
+        timestamp,
+      );
+      expect(enrolled()).toBe(false);
+    });
+  });
+
   describe('personal email filtering', () => {
     it('skips contacts with gmail.com addresses', async () => {
       await handleProspectDiscovered(
@@ -275,6 +316,46 @@ describe('handleProspectEnriched()', () => {
     ],
     wordCount: 320,
   };
+
+  // ─── Address filtering ──────────────────────────────────────────────
+
+  describe('address filtering', () => {
+    /** No contact write means the prospect was not taken on. */
+    const enrolled = () => env.DB._queries.some((q: any) => /(?:UPDATE|INSERT INTO) marketing_contacts/.test(q.sql));
+
+    it('skips an address assembled from the domain', async () => {
+      // The finder guesses while it enriches, so this is the path those arrive on.
+      await handleProspectEnriched(
+        env as any,
+        { ...baseEnrichment, contactEmail: 'hello@acme.com', addressSource: 'guessed' },
+        timestamp,
+      );
+      expect(enrolled()).toBe(false);
+    });
+
+    it('takes on the same address when it was found published', async () => {
+      await handleProspectEnriched(
+        env as any,
+        { ...baseEnrichment, contactEmail: 'hello@acme.com', addressSource: 'published' },
+        timestamp,
+      );
+      expect(enrolled()).toBe(true);
+    });
+
+    it('takes on an address when nothing says how it was obtained', async () => {
+      await handleProspectEnriched(env as any, baseEnrichment, timestamp);
+      expect(enrolled()).toBe(true);
+    });
+
+    it('skips an inbox that receives complaints', async () => {
+      await handleProspectEnriched(
+        env as any,
+        { ...baseEnrichment, contactEmail: 'privacy@acme.com', addressSource: 'published' },
+        timestamp,
+      );
+      expect(enrolled()).toBe(false);
+    });
+  });
 
   // ─── Contact metadata update ────────────────────────────────────────
 

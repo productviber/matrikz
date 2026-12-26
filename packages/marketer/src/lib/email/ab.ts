@@ -80,6 +80,24 @@ export async function resolvePersistentVariantAssignment(
   return idx;
 }
 
+/** What one positive event says about a variant. A reply is the signal that counts. */
+export const ENGAGEMENT_SCORE = { reply: 10, click: 5, open: 2, send: 0 } as const;
+
+/** Keeps a rate in the integer range pickWeightedIndex works with. */
+const WEIGHT_SCALE = 20;
+
+/** Sends needed before a variant's own rate is trusted over the even split. */
+const MIN_SAMPLES_FOR_WEIGHT = 30;
+
+/**
+ * Record what one send, or one reaction to it, says about the variant used.
+ *
+ * The weight is a rate, not a tally. It used to be a running total of positive
+ * events with no denominator, so the variant that had been sent most won on
+ * volume alone and `promoteVariantWinner` then locked that in. Sends are counted
+ * here too, which they were not before: `send` carried a bump of 0 and nothing
+ * ever called this with it.
+ */
 export async function recordVariantEngagement(
   kv: { get(key: string): Promise<string | null>; put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void> },
   templateKey: string,
@@ -92,17 +110,35 @@ export async function recordVariantEngagement(
   const raw = await kv.get(key);
   const data: Record<string, number[]> = raw ? JSON.parse(raw) : {};
   const poolKey = tier ? `${variantType}:${templateKey}:${tier}` : `${variantType}:${templateKey}`;
+  const scoreKey = `${poolKey}:score`;
+  const sentKey = `${poolKey}:sent`;
 
-  if (!data[poolKey]) {
-    data[poolKey] = [];
+  const grow = (k: string, fill: number) => {
+    if (!data[k]) data[k] = [];
+    while (data[k].length <= variantIdx) data[k].push(fill);
+    return data[k];
+  };
+
+  const weights = grow(poolKey, 1);
+  const scores = grow(scoreKey, 0);
+  const sends = grow(sentKey, 0);
+
+  if (event === 'send') {
+    sends[variantIdx] += 1;
+  } else {
+    scores[variantIdx] += ENGAGEMENT_SCORE[event];
   }
 
-  while (data[poolKey].length <= variantIdx) {
-    data[poolKey].push(1);
+  // An admin promotion sets the whole pool's shape deliberately. Keep counting
+  // underneath it, but leave the weights alone until the promotion is lifted.
+  if (!data[`${poolKey}:pinned`]) {
+    // Below the sample floor every variant keeps weight 1, so the pool stays an
+    // even split until there is enough history to tell them apart.
+    const sent = sends[variantIdx];
+    weights[variantIdx] = sent >= MIN_SAMPLES_FOR_WEIGHT
+      ? Math.max(1, Math.round((scores[variantIdx] / sent) * WEIGHT_SCALE))
+      : 1;
   }
-
-  const bump = event === 'reply' ? 10 : event === 'click' ? 5 : event === 'open' ? 2 : 0;
-  data[poolKey][variantIdx] += bump;
 
   await kv.put(key, JSON.stringify(data), { expirationTtl: TTL.DAYS_90 });
 }
@@ -156,6 +192,9 @@ export async function promoteVariantWinner(
     }
   }
   data[poolKey] = next;
+  // Marks the pool as deliberately shaped, so rate maintenance stops overwriting
+  // it on the next engagement event. Counting continues underneath.
+  data[`${poolKey}:pinned`] = [winnerIdx];
   await kv.put(key, JSON.stringify(data), { expirationTtl: TTL.DAYS_90 });
 }
 

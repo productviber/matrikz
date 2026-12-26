@@ -25,6 +25,7 @@
 import type { Env, ContactForm, SocialHandles } from '../types';
 import { execute, query, queryOne } from './db';
 import { submitContactForm } from './contact-form';
+import { domainHasOptedOut } from './suppression';
 import { enqueueEligibleSkripChannels } from './skrip/outbox';
 import { emitChannelFallbackEvent } from './telemetry';
 
@@ -274,7 +275,17 @@ export async function executeSecondaryChannels(
         [domain]
       );
 
-      if (!priorAttempt && formChannel.channel_meta) {
+      // A form submission has no unsubscribe link of its own, so the opt-out the
+      // email channel honours is read here at the company level. Asked last, so
+      // it costs a query only when a form would otherwise be submitted.
+      const blocked = !priorAttempt && formChannel.channel_meta
+        ? await domainHasOptedOut(env.DB, domain)
+        : false;
+      if (blocked) {
+        console.log(`[Orchestrator] ${domain} has opted out — no contact form`);
+      }
+
+      if (!priorAttempt && !blocked && formChannel.channel_meta) {
         try {
           const form: ContactForm = JSON.parse(formChannel.channel_meta);
           const success = await submitContactForm(env, form, context);
@@ -342,7 +353,7 @@ export async function executeWithoutEmail(
       [domain]
     );
 
-    if (!priorAttempt) {
+    if (!priorAttempt && !(await domainHasOptedOut(env.DB, domain))) {
       try {
         const form: ContactForm = JSON.parse(formChannel.channel_meta);
         const success = await submitContactForm(env, form, context);

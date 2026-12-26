@@ -3,7 +3,6 @@ import type { EmailSender } from '../brands';
 import { APP_URLS, CONTENT_TYPE_JSON, EMAIL_CONFIG } from '../../constants';
 
 interface SendWithProviderOptions {
-  skipBulkHeaders?: boolean;
   /**
    * Stable identifier from our side (email_sends.id) threaded into provider
    * tags so webhook handlers can correlate opens/clicks back to the exact row.
@@ -80,10 +79,11 @@ async function sendViaBrevo(
     headers['X-VM-Send-Id'] = String(options.sendId);
   }
 
-  if (!options?.skipBulkHeaders) {
-    headers['List-Unsubscribe'] = `<${unsubUrl}>`;
-    headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
-  }
+  // Every email, cold outreach included. Cold used to skip these to read as a
+  // personal note, which left the people most likely to want out with nothing
+  // but a footer link to hunt for.
+  headers['List-Unsubscribe'] = `<${unsubUrl}>`;
+  headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
 
   if (Object.keys(headers).length > 0) {
     payload.headers = headers;

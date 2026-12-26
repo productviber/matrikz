@@ -27,16 +27,17 @@ describe('prepareTemplateContext audited pages fields', () => {
 
         expect(result.auditedPages).toEqual(['/', '/pricing', '/docs']);
         expect(result.auditedPagesCount).toBe(3);
-        expect(result.auditedPagesSummary).toBe('/, /pricing (+1 more)');
+        expect(result.auditedPagesSummary).toBe('your home page, /pricing (+1 more)');
         expect(String(result.auditedPagesHeadline)).toContain('We audited 3 pages');
     });
 
-    it('falls back to homepage when audited pages are missing', () => {
+    it('says home page, and claims no page list, when none arrived', () => {
         const result = prepareTemplateContext({ ...baseContext }, 'cold-outreach-step1');
 
         expect(result.auditedPages).toEqual(['/']);
         expect(result.auditedPagesCount).toBe(1);
-        expect(result.auditedPagesSummary).toBe('/');
-        expect(result.auditedPagesHeadline).toBe('We audited 1 page: /.');
+        expect(result.auditedPagesSummary).toBe('your home page');
+        // "We audited 1 page: /." names nothing and reads as a fault.
+        expect(result.auditedPagesHeadline).toBe('');
     });
 });
