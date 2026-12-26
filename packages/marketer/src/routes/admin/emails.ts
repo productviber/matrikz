@@ -2,6 +2,7 @@ import type { Env } from '../../types';
 import { badRequest, ok, serverError } from '../../lib/response';
 import { query } from '../../lib/db';
 import { processDueEmails } from '../../lib/email';
+import { copyResultsPage, CopyResultsError } from '../../lib/email/copy-results';
 import { loadPastOutcomes, PastOutcomesError } from '../../lib/email/outcomes';
 import { KV_PREFIX, PAGINATION, MESSAGES } from '../../constants';
 import { parsePositiveIntParam } from './admin-lib';
@@ -92,6 +93,27 @@ export async function handleLoadEmailHistory(
     return ok(page);
   } catch (err) {
     if (err instanceof PastOutcomesError) return badRequest(err.message);
+    throw err;
+  }
+}
+
+/**
+ * POST /api/admin/emails/history/copy  { cursor }
+ *
+ * Copies one page of past results to the Copilot in visibility-analytics. Start
+ * without a cursor, then pass back the one returned until it is null.
+ */
+export async function handleCopyEmailHistory(
+  request: Request,
+  env: Env
+): Promise<Response> {
+  const body = await request.json().catch(() => null) as { cursor?: unknown } | null;
+  try {
+    const page = await copyResultsPage(env, typeof body?.cursor === 'string' ? body.cursor : null);
+    if (page.cursor === null) await env.KV_MARKETING.put(`${KV_PREFIX.EMAIL_HISTORY}copied-at`, new Date().toISOString());
+    return ok(page);
+  } catch (err) {
+    if (err instanceof CopyResultsError) return badRequest(err.message);
     throw err;
   }
 }
