@@ -32,7 +32,7 @@ beforeEach(async () => {
     WEBHOOK_SIGNING_SECRET: 'webhook-secret',
     WEBHOOK_TOKEN: 'hook-token',
     AFFILIATE_AUTH_SECRET: 'affiliate-secret',
-    FROM_NAME: 'Alex from AXEO',
+    FROM_NAME: 'Alex from Clodo',
     FROM_EMAIL: 'product@clodo.dev',
   } as any);
   sent = [];
@@ -409,7 +409,7 @@ describe("editing Visibility's emails", () => {
     expect(edited.subject).toBe('Second edit for sam@example.com');
     expect(edited.htmlContent).toContain('<p>Second</p>');
     expect(edited.htmlContent).toContain('/unsubscribe?email=');
-    expect(edited.sender).toEqual({ name: 'Alex from AXEO', email: 'product@clodo.dev' });
+    expect(edited.sender).toEqual({ name: 'Alex from Clodo', email: 'product@clodo.dev' });
     expect((await admin('GET', path)).body.data.earlier.map((version: any) => version.subject)).toEqual(['First edit']);
 
     expect((await admin('DELETE', path)).body.data.source).toBe('built-in');

@@ -87,7 +87,7 @@ function buildFormPayload(
     } else if (FIELD_MAP.message.test(field)) {
       payload[field] = messageText;
     } else if (FIELD_MAP.company.test(field)) {
-      payload[field] = 'AXEO';
+      payload[field] = 'Clodo';
     } else if (FIELD_MAP.phone.test(field)) {
       // Leave blank — we don't have a phone number and it's usually optional
       payload[field] = '';
@@ -116,7 +116,7 @@ export async function submitContactForm(
   context: Record<string, unknown>
 ): Promise<boolean> {
   const domain = String(context.domain ?? '');
-  const fromName = String(env.FROM_NAME ?? 'Alex from AXEO');
+  const fromName = String(env.FROM_NAME ?? 'Alex from Clodo');
   const fromEmail = String(env.FROM_EMAIL ?? 'product@clodo.dev');
 
   // Build the audit page URL

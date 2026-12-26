@@ -32,7 +32,7 @@ DISCORD_WEBHOOK_URL=EMPTY
 
 # Runtime vars (non-secret, mirrored locally for stability)
 FROM_EMAIL=product@clodo.dev
-FROM_NAME=Alex from AXEO
+FROM_NAME=Alex from Clodo
 ENVIRONMENT=development
 ALLOWED_ORIGIN=https://visibility.clodo.dev
 PAYOUT_PROVIDER=stub

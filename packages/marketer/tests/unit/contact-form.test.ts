@@ -106,7 +106,7 @@ describe('Contact Form Channel', () => {
       await submitContactForm(env as any, form, baseContext);
 
       const body = new URLSearchParams(mockFetch.mock.calls[0][1].body);
-      expect(body.get('company')).toBe('AXEO');
+      expect(body.get('company')).toBe('Clodo');
       expect(body.get('website')).toBe('https://visibility.clodo.dev');
     });
 
