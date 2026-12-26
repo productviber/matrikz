@@ -4,7 +4,12 @@ import worker from '../../src/index';
 import { createMockCtx, makeRequest } from '../helpers';
 import { createRealDb, type RealDb } from '../real-db';
 
-const [REPAIR] = Object.values(import.meta.glob<string>('../../migrations/0025_email_outcomes.sql', { query: '?raw', import: 'default', eager: true }));
+const [REPAIR, UNSUBSCRIBE_CLICKS] = Object.values(import.meta.glob<string>(
+  ['../../migrations/0025_email_outcomes.sql', '../../migrations/0026_unsubscribe_clicks.sql'],
+  { query: '?raw', import: 'default', eager: true },
+));
+/** The correction in a migration, without the columns it adds. */
+const correctionIn = (migration: string) => migration.slice(migration.indexOf('UPDATE email_sends')).replace(/;\s*$/, '');
 const DAY = 86_400;
 const COLD = 8;
 const nowSeconds = () => Math.floor(Date.now() / 1000);
@@ -99,6 +104,24 @@ describe('results', () => {
     expect(await results()).toMatchObject({ people: 7, joined: 3 });
   });
 
+  it('count people who joined from a company after it was emailed', async () => {
+    const before = nowSeconds() - 5 * DAY;
+    const joiner = (email: string, status: string, seenAt: number) =>
+      db.run(`INSERT INTO marketing_contacts (email, status, source, first_seen_at) VALUES (?, ?, 'direct', ?)`, email, status, seenAt);
+    for (const email of ['info@acme.test', 'sales@acme.test', 'info@early.test', 'someone@gmail.com']) await sentEmail(email);
+    await sentEmail('info@refused.test', { bounced_at: nowSeconds() });
+    await joiner('owner@acme.test', 'customer', nowSeconds());
+    await joiner('intern@acme.test', 'prospect', nowSeconds());
+    await joiner('owner@early.test', 'customer', before);
+    await joiner('owner@refused.test', 'customer', nowSeconds());
+    await joiner('owner@elsewhere.test', 'customer', nowSeconds());
+    await joiner('stranger@gmail.com', 'customer', nowSeconds());
+    // Being welcomed afterwards is not the same as having been emailed first.
+    const [welcome] = await db.all<{ id: number }>(`SELECT id FROM email_sequences WHERE trigger_event = 'user.signup' LIMIT 1`);
+    await sentEmail('owner@acme.test', { sent_at: nowSeconds() + 60 }, welcome.id);
+    expect(await results()).toMatchObject({ joined: 0, colleaguesJoined: 1 });
+  });
+
   it('are kept apart by brand, and count who opted out', async () => {
     await sentEmail('a@x.test');
     await db.run(`INSERT INTO suppression_list (email, reason, source) VALUES ('a@x.test', 'unsubscribed', 'user_request')`);
@@ -122,6 +145,21 @@ describe("Brevo's reports", () => {
     await report('soft_bounce', 'b@x.test', { tags: [`send:${refused}`] });
     expect((await rowOf(arrived)).delivered_at).toBeGreaterThan(0);
     expect(await rowOf(refused)).toMatchObject({ delivered_at: null, bounced_at: expect.any(Number), status: 'sent' });
+  });
+
+  it('do not take a click on Unsubscribe for interest', async () => {
+    const id = await sentEmail('a@x.test');
+    const next = await sentEmail('a@x.test', { status: 'scheduled', sent_at: null, scheduled_at: nowSeconds() + 4 * DAY });
+    await contact('a@x.test', 'prospect', 'outbound');
+    const planned = await rowOf(next);
+    await report('click', 'a@x.test', { tags: [`send:${id}`], link: 'https://visibility.clodo.dev/unsubscribe?email=a%40x.test' });
+    expect(await rowOf(id)).toMatchObject({ clicked_at: null, opened_at: null, unsubscribe_clicked_at: expect.any(Number) });
+    expect(await rowOf(next)).toEqual(planned);
+    expect((await db.all<any>(`SELECT status FROM marketing_contacts`))[0].status).toBe('prospect');
+    expect((await results()).totals).toMatchObject({ arrived: 1, opened: 0, clicked: 0 });
+
+    await report('click', 'a@x.test', { tags: [`send:${id}`], link: 'https://visibility.clodo.dev/audit?url=x.test&utm_source=outbound' });
+    expect((await results()).totals).toMatchObject({ arrived: 1, clicked: 1 });
   });
 
   it('are not credited to a different email to the same person', async () => {
@@ -197,6 +235,18 @@ describe('loading past results', () => {
     expect((await db.all<any>(`SELECT status FROM marketing_contacts`))[0].status).toBe('prospect');
   });
 
+  it('keeps clicks on Unsubscribe apart from the rest', async () => {
+    const sentAt = nowSeconds() - 5 * DAY;
+    const [left, read] = [await sentEmail('a@x.test', { sent_at: sentAt }), await sentEmail('b@x.test', { sent_at: sentAt })];
+    brevoLog = (params) => Response.json({ events: params.get('event') !== 'clicks' ? [] : [
+      { email: 'a@x.test', tag: `send:${left}`, date: iso(sentAt + 60), link: 'https://visibility.clodo.dev/unsubscribe?email=a%40x.test' },
+      { email: 'b@x.test', tag: `send:${read}`, date: iso(sentAt + 60), link: 'https://visibility.clodo.dev/audit?url=x.test' },
+    ] });
+    expect((await loadAll()).found).toBe(2);
+    expect(await rowOf(left)).toMatchObject({ clicked_at: null, unsubscribe_clicked_at: sentAt + 60 });
+    expect(await rowOf(read)).toMatchObject({ clicked_at: sentAt + 60, unsubscribe_clicked_at: null });
+  });
+
   it('passes on what Brevo says when it refuses, and does not count as done', async () => {
     await sentEmail('a@x.test');
     brevoLog = () => Response.json({ code: 'unauthorized', message: 'unrecognised IP address' }, { status: 401 });
@@ -213,8 +263,17 @@ it('the migration corrects emails that were sent but marked failed, and only tho
   const undated = await sentEmail('a@x.test', { ...lost, sent_at: null });
   const dated = await sentEmail('b@x.test', { ...lost, sent_at: 1_780_000_500 });
   const real = await sentEmail('c@x.test', { status: 'failed', error: 'Brevo API error 400', sent_at: null });
-  await db.run(REPAIR.slice(REPAIR.indexOf('UPDATE')).replace(/;\s*$/, ''));
+  await db.run(correctionIn(REPAIR));
   expect(await rowOf(undated)).toMatchObject({ status: 'sent', sent_at: 1_780_000_000, error: lost.error });
   expect(await rowOf(dated)).toMatchObject({ status: 'sent', sent_at: 1_780_000_500 });
   expect(await rowOf(real)).toMatchObject({ status: 'failed', sent_at: null });
+});
+
+it('the migration moves the clicks on cold emails, which could only be on Unsubscribe', async () => {
+  const [welcome] = await db.all<{ id: number }>(`SELECT id FROM email_sequences WHERE trigger_event = 'user.signup' LIMIT 1`);
+  const cold = await sentEmail('a@x.test', { clicked_at: 1_780_000_000, click_count: 2 });
+  const other = await sentEmail('b@x.test', { clicked_at: 1_780_000_000, click_count: 2 }, welcome.id);
+  await db.run(correctionIn(UNSUBSCRIBE_CLICKS));
+  expect(await rowOf(cold)).toMatchObject({ clicked_at: null, click_count: 0, unsubscribe_clicked_at: 1_780_000_000 });
+  expect(await rowOf(other)).toMatchObject({ clicked_at: 1_780_000_000, click_count: 2, unsubscribe_clicked_at: null });
 });
