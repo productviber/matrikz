@@ -394,7 +394,7 @@
 
   async function resultsTab(brand) {
     const results = await api('GET', `/${brand.slug}/results${period === '0' ? '' : `?days=${period}`}`);
-    const { totals, people, joined } = results;
+    const { totals, people, joined, colleaguesJoined } = results;
     const known = totals.arrived + totals.refused;
     const picker = h('select', {
       'aria-label': 'Period', value: period,
@@ -424,7 +424,8 @@
         h('div', { class: 'row spread' },
           h('p', { class: 'headline' },
             `${count(people, 'person was', 'people were')} emailed. `,
-            joined === 0 ? 'None of them has signed up or bought since.' : `${joined.toLocaleString()} of them signed up or bought since.`),
+            joined === 0 ? 'None of them has signed up or bought since' : `${joined.toLocaleString()} of them signed up or bought since`,
+            colleaguesJoined > 0 ? `${joined === 0 ? ', but' : ', and so did'} ${count(colleaguesJoined, 'other person', 'other people')} at companies you emailed${joined === 0 ? ' did.' : '.'}` : '.'),
           h('div', { class: 'picker' }, picker)),
         h('dl', { class: 'funnel' }, steps.map(([label, number, note]) => h('div', {},
           h('dt', {}, label),
@@ -433,7 +434,8 @@
             ? h('span', { class: 'muted' }, 'Not known yet')
             : [h('strong', {}, number.toLocaleString()), note && h('span', { class: 'muted small' }, ` ${note}`)])))),
         h('ul', { class: 'muted small notes' },
-          h('li', {}, 'Signups are matched by email address, so someone who signs up with a different one is missed.'),
+          h('li', {}, 'Signups are matched by email address or company, so someone who signs up with a personal address is missed.'),
+          h('li', {}, 'Clicks on Unsubscribe are not counted as clicks.'),
           h('li', {}, 'Opens are a rough guide. Some mail apps hide them, and some security tools open every email.'),
           results.optedOut > 0 && h('li', {}, `${count(results.optedOut, 'person', 'people')} asked not to be emailed again.`),
           !results.repliesCounted && inbox && h('li', {}, `Replies go to ${inbox} and are not counted here.`),

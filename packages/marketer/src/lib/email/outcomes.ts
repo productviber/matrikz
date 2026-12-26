@@ -1,5 +1,6 @@
 /**
  * What became of each email after it left: arrived, refused, opened or clicked.
+ * A click on Unsubscribe is kept apart, because it is not interest.
  *
  * Brevo reports this as it happens (routes/webhooks.ts). It also keeps a log,
  * which loadPastOutcomes reads for emails sent before those reports were set up.
@@ -16,6 +17,7 @@ const SET = {
   bounced: 'bounced_at = MIN(COALESCE(es.bounced_at, report.at), report.at)',
   opened: 'opened_at = MIN(COALESCE(es.opened_at, report.at), report.at), open_count = MAX(es.open_count, 1)',
   clicked: 'clicked_at = MIN(COALESCE(es.clicked_at, report.at), report.at), click_count = MAX(es.click_count, 1)',
+  unsubscribeClicked: 'unsubscribe_clicked_at = MIN(COALESCE(es.unsubscribe_clicked_at, report.at), report.at)',
 } as const;
 
 export type Outcome = keyof typeof SET;
@@ -59,6 +61,11 @@ export async function recordOutcomes(db: Env['DB'], outcome: Outcome, reports: O
     found += result.meta?.changes ?? 0;
   }
   return found;
+}
+
+/** Whether a clicked link was the one to stop getting emails. */
+export function isUnsubscribeLink(link: unknown): boolean {
+  return typeof link === 'string' && /^https?:\/\/[^/?#]+\/unsubscribe\b/i.test(link);
 }
 
 /** Our id for an email, from a tag in any of the shapes Brevo returns them. */
@@ -123,11 +130,14 @@ export async function loadPastOutcomes(env: Env, cursor: string | null): Promise
 
   const [event, outcome] = LOGS[log];
   const entries = await readBrevoLog(env.EMAIL_API_KEY, { event, startDate, endDate, offset });
-  const found = await recordOutcomes(env.DB, outcome, entries.flatMap((entry) => {
+  const reportsFrom = (some: BrevoLogEntry[]) => some.flatMap((entry) => {
     const at = Math.floor(Date.parse(entry.date) / 1000);
     if (!Number.isFinite(at) || !entry.email) return [];
     return [{ sendId: sendIdFromTag(entry.tag), messageId: entry.messageId ?? null, email: entry.email, at }];
-  }));
+  });
+  const leaving = outcome === 'clicked' ? entries.filter((entry) => isUnsubscribeLink(entry.link)) : [];
+  const found = await recordOutcomes(env.DB, outcome, reportsFrom(entries.filter((entry) => !leaving.includes(entry))))
+    + await recordOutcomes(env.DB, 'unsubscribeClicked', reportsFrom(leaving));
 
   let next: string | null;
   if (entries.length === PAGE_SIZE) next = `${endDate}.${log}.${offset + PAGE_SIZE}`;
@@ -141,6 +151,8 @@ interface BrevoLogEntry {
   email?: string;
   messageId?: string;
   tag?: string;
+  /** The link that was clicked. */
+  link?: string;
 }
 
 async function readBrevoLog(

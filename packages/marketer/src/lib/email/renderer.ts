@@ -386,7 +386,7 @@ const BUILT_IN_TEMPLATES: Record<string, string> = {
       • Audited pages: {{auditedPagesSummary}}</p>
       <p>{{auditedPagesHeadline}}</p>
       {{capabilityHookBlock}}
-      <p>Full breakdown is here if you want to take a look: {{auditPageUrl}}</p>
+      <p>The <a href="{{auditPageUrl}}">full breakdown for {{domain}}</a> is here if you want to take a look.</p>
       <p>No obligation — I just thought it might be useful.</p>
       <p style="font-size:12px;color:#999">I found {{domain}} on a public directory. I won't send more than 3 emails about this.</p>
       <p>{{personalSignOff}}</p>
@@ -404,7 +404,7 @@ const BUILT_IN_TEMPLATES: Record<string, string> = {
       <p>{{auditedPagesHeadline}}</p>
       <p>Sites in {{primaryTopic}} that fix this tend to see a noticeable bump in search impressions within a few weeks.</p>
       {{capabilityHookBlock}}
-      <p>Here's the full breakdown if you want it: {{auditPageUrl}}</p>
+      <p>Here's the <a href="{{auditPageUrl}}">full breakdown for {{domain}}</a> if you want it.</p>
       <p style="font-size:12px;color:#999">Not interested? {{unsubscribeLink}}</p>
       <p>{{personalSignOff}}</p>
       {{unsubscribe}}
@@ -423,7 +423,7 @@ const BUILT_IN_TEMPLATES: Record<string, string> = {
       <p>{{auditedPagesHeadline}}</p>
       <p>Your competitors in {{primaryTopic}} may already be working on theirs.</p>
       {{capabilityHookBlock}}
-      <p>Full details: {{auditPageUrl}}</p>
+      <p><a href="{{auditPageUrl}}">See the full details for {{domain}} →</a></p>
       <p>Either way, I hope this was useful. No more emails from me on this.</p>
       <p>{{personalSignOff}}</p>
       {{unsubscribe}}

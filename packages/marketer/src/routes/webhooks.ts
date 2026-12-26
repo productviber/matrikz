@@ -16,7 +16,7 @@ import type { Env } from '../types';
 import { ok, badRequest, serverError, unauthorized } from '../lib/response';
 import { execute, now, query, queryOne } from '../lib/db';
 import { recordVariantEngagement, incrementCampaignMetric } from '../lib/email';
-import { recordOutcomes, type Outcome } from '../lib/email/outcomes';
+import { isUnsubscribeLink, recordOutcomes, type Outcome } from '../lib/email/outcomes';
 import { upsertGrowthSignal } from '../lib/growth/signals';
 import { ensureWebhookAccess, accessDenied } from '../lib/access';
 import { logEvent } from '../lib/observability';
@@ -104,6 +104,7 @@ const RETARGET_ACCELERATION_SECONDS = Object.freeze({
  *   - spam (complaint) → permanent suppress + flag for auto-pause check
  *   - unsubscribed → permanent suppress
  *   - delivered / opened / click → track for deliverability metrics
+ *   - click on Unsubscribe → recorded on its own, never as interest
  */
 export async function handleBrevoWebhook(
   request: Request,
@@ -202,6 +203,16 @@ async function processBrevoEvent(env: Env, payload: BrevoWebhookPayload): Promis
   const resolvedLineage = await resolveEmailSendLineage(env, emailLower, correlation);
 
   try {
+    // Someone leaving, or a security check that opens every link. Counting it as interest
+    // would mark them engaged and bring their next email forward. The page that the link
+    // opens is what takes them off the list.
+    if (event === 'click' && isUnsubscribeLink(payload.link)) {
+      await recordOutcomes(env.DB, 'unsubscribeClicked', [{
+        sendId: correlation.sendId ?? null, messageId: correlation.providerMessageId ?? null, email: emailLower, at: ts,
+      }]);
+      return ok({ processed: true, event, email: emailLower });
+    }
+
     switch (event) {
       case 'hard_bounce':
       case 'invalid_email':
