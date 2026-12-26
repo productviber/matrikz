@@ -445,15 +445,15 @@ async function updateDailyChannelCounters(env: Env, event: NormalizedTelemetryEv
   }
 }
 
-async function sendAnalyticsEvent(
+export async function sendAnalyticsEvent(
   env: Env,
   payload: Record<string, unknown>,
   schemaVersion: string,
-): Promise<{ ok: boolean; status: number }> {
+): Promise<{ ok: boolean; status: number; json(): Promise<unknown> }> {
   // Analytics refuses any report without a secret it knows. INTERNAL_SECRET is shared
   // with other workers and need not match there, so reports have one of their own.
   const secret = env.ANALYTICS_REPORT_SECRET?.trim() || env.INTERNAL_SECRET;
-  const response = await env.ANALYTICS.fetch(TELEMETRY.ANALYTICS_EVENT_URL, {
+  return env.ANALYTICS.fetch(TELEMETRY.ANALYTICS_EVENT_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -462,8 +462,6 @@ async function sendAnalyticsEvent(
     },
     body: JSON.stringify(payload),
   });
-
-  return { ok: response.ok, status: response.status };
 }
 
 export async function emitTelemetryEvent(env: Env, event: TelemetryEvent): Promise<TelemetryEmitResult> {
