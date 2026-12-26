@@ -41,6 +41,11 @@ export interface Env {
   ADMIN_TOKEN: string;
   /** Optional rollover admin token (accept during rotation window) */
   ADMIN_TOKEN_ROLLOVER?: string;
+  /**
+   * Hostnames this worker serves /unsubscribe on, comma separated, matching the
+   * routes in wrangler.toml. Limits what a brand's unsubscribeBase may be.
+   */
+  UNSUBSCRIBE_HOSTS?: string;
   EMAIL_API_KEY?: string;           // Brevo / SendGrid API key, shared by default
   /**
    * Per brand, for one sending from its own provider account:

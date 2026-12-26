@@ -34,6 +34,7 @@ beforeEach(async () => {
     AFFILIATE_AUTH_SECRET: 'affiliate-secret',
     FROM_NAME: 'Alex from Clodo',
     FROM_EMAIL: 'product@clodo.dev',
+    UNSUBSCRIBE_HOSTS: 'visibility.clodo.dev,mail.tryklaros.com',
   } as any);
   sent = [];
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
@@ -566,5 +567,60 @@ describe("a brand sending from its own provider account", () => {
     await deliver();
     expect(keys.length).toBeGreaterThan(0);
     expect(new Set(keys)).toEqual(new Set(['shared-key']));
+  });
+});
+
+describe('where a brand may put its unsubscribe page', () => {
+  it('refuses a host this worker does not serve, and says what it does', async () => {
+    await admin('POST', '', SETTINGS);
+    const refused = await admin('PUT', '/beeline', { unsubscribeBase: 'https://beeline.test' });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toContain('does not serve an unsubscribe page on beeline.test');
+    expect(refused.body.error).toContain('mail.tryklaros.com');
+    // Refused means not stored: the brand keeps Visibility's page.
+    expect((await admin('GET', '/beeline')).body.data.unsubscribeBase).toBe('https://visibility.clodo.dev');
+  });
+
+  it('refuses it at creation too, not only on edit', async () => {
+    const refused = await admin('POST', '', { ...SETTINGS, slug: 'otherbrand', unsubscribeBase: 'https://elsewhere.test' });
+    expect(refused.status).toBe(400);
+    expect((await admin('GET', '')).body.data.brands.some((b: any) => b.slug === 'otherbrand')).toBe(false);
+  });
+
+  it("allows Visibility's own host even with nothing configured", async () => {
+    env.UNSUBSCRIBE_HOSTS = '';
+    await admin('POST', '', SETTINGS);
+    expect((await admin('PUT', '/beeline', { unsubscribeBase: 'https://visibility.clodo.dev' })).status).toBe(200);
+    expect((await admin('PUT', '/beeline', { unsubscribeBase: 'https://mail.tryklaros.com' })).status).toBe(400);
+  });
+
+  it('answers on a claimed host asked for anything else, instead of a bare 404', async () => {
+    const ask = (host: string, path: string) =>
+      worker.fetch(new Request(`https://${host}${path}`), env, createMockCtx());
+
+    const landing = await ask('mail.tryklaros.com', '/');
+    expect(landing.status).toBe(404);
+    expect(landing.headers.get('Content-Type')).toContain('text/html');
+    const html = await landing.text();
+    expect(html).toContain('unsubscribe links in our emails');
+    expect(html).toContain('noindex');
+    // Never the worker's name or version on a domain readers see.
+    expect(html).not.toContain('visibility-marketing');
+
+    // The same for a path that does not exist, not just the bare host.
+    const stray = await ask('mail.tryklaros.com', '/pricing');
+    expect(stray.status).toBe(404);
+    expect(await stray.text()).toContain('unsubscribe links in our emails');
+
+    // Unsubscribing itself still works on that host.
+    expect((await ask('mail.tryklaros.com', '/unsubscribe?email=sam%40example.com')).status).toBe(200);
+
+    // A host we do not claim still gets the API's own 404, not this page.
+    const other = await ask('test.workers.dev', '/nope');
+    expect(other.headers.get('Content-Type')).toContain('application/json');
+
+    // And the API's 404 is unchanged on a claimed host, for callers not browsers.
+    const api = await ask('mail.tryklaros.com', '/api/nope');
+    expect(api.headers.get('Content-Type')).toContain('application/json');
   });
 });

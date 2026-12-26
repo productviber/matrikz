@@ -100,6 +100,30 @@ export async function listActiveBrands(env: Env): Promise<Brand[]> {
 }
 
 /**
+ * The hostnames this worker actually serves an unsubscribe page on, from
+ * UNSUBSCRIBE_HOSTS in wrangler.toml, where the matching routes are declared too
+ * — so the setting and the routes are read from one file and cannot drift apart.
+ * Visibility's own host is always allowed, so a missing var breaks nothing.
+ *
+ * A brand's unsubscribe_base must be one of these. Being a valid https address
+ * is not enough: a base we do not serve means every unsubscribe link in that
+ * brand's emails leads nowhere, which is worse than the problem the setting
+ * exists to fix, and silent.
+ */
+export function unsubscribeHosts(env: Env): Set<string> {
+  const hosts = new Set<string>([new URL(BASE_URL).hostname.toLowerCase()]);
+  for (const entry of (env.UNSUBSCRIBE_HOSTS ?? '').split(',')) {
+    const host = entry.trim().toLowerCase();
+    if (host) hosts.add(host);
+  }
+  return hosts;
+}
+
+export function isUnsubscribeHost(env: Env, hostname: string): boolean {
+  return unsubscribeHosts(env).has(hostname.toLowerCase());
+}
+
+/**
  * The secret holding the provider key a brand sends with, derived from its slug:
  * 'glitr' uses EMAIL_API_KEY_GLITR. Missing, the brand falls back to
  * EMAIL_API_KEY, which is right while every brand shares one provider account.

@@ -17,7 +17,7 @@
 
 import type { Env } from '../../types';
 import { PATTERNS, unsubscribeUrl } from '../../constants';
-import { DEFAULT_BRAND, emailApiKeyFor, getBrandRow, isDefaultBrand, toBrand, type Brand, type BrandRow, type BrandStatus } from '../../lib/brands';
+import { DEFAULT_BRAND, emailApiKeyFor, getBrandRow, isDefaultBrand, isUnsubscribeHost, toBrand, unsubscribeHosts, type Brand, type BrandRow, type BrandStatus } from '../../lib/brands';
 import { batch, execute, now, query, queryOne } from '../../lib/db';
 import { prepareTemplateContext, prepareWarmTemplateContext } from '../../lib/email/context';
 import { brandPlaceholders, cleanSubject, composeBrandEmail, placeholdersNeedingValues } from '../../lib/email/brand-email';
@@ -110,7 +110,7 @@ const BRAND_FIELDS: Record<string, { column: keyof BrandRow; kind: 'text' | 'ema
 const BUILT_INTO_VISIBILITY = ['signOff', 'homeUrl', 'appUrl', 'pricingUrl', 'unsubscribeBase'];
 
 /** Reads the brand settings present in a request. null clears one. */
-function readBrandFields(body: Body): Map<string, string | null> {
+function readBrandFields(env: Env, body: Body): Map<string, string | null> {
   const values = new Map<string, string | null>();
   for (const [field, { column, kind }] of Object.entries(BRAND_FIELDS)) {
     const value = body[field];
@@ -123,6 +123,15 @@ function readBrandFields(body: Body): Map<string, string | null> {
     if (!text || text.length > 200 || /[\r\n<>]/.test(text)) throw new InputError(`${field} must be plain text, up to 200 characters`);
     if (kind === 'email' && !PATTERNS.EMAIL.test(text)) throw new InputError(`${field} must be an email address`);
     if (kind === 'url' && !isHttpsUrl(text)) throw new InputError(`${field} must be a full https:// address`);
+    // An unsubscribe page we do not serve is a dead link in every email this
+    // brand sends, and nothing would say so until someone tried to get out.
+    if (field === 'unsubscribeBase') {
+      const host = new URL(text).hostname.toLowerCase();
+      if (!isUnsubscribeHost(env, host)) {
+        const served = [...unsubscribeHosts(env)].sort().join(', ');
+        throw new InputError(`This worker does not serve an unsubscribe page on ${host}. Add a route for it, then list it in UNSUBSCRIBE_HOSTS. It serves: ${served}`);
+      }
+    }
     values.set(column, kind === 'email' ? text.toLowerCase() : text);
   }
   return values;
@@ -150,7 +159,7 @@ async function createBrand(env: Env, body: Body): Promise<Response> {
   if (!SLUG.test(slug)) throw new InputError('slug must be 2 to 40 lowercase letters, numbers or hyphens');
   if (await getBrandRow(env, slug)) throw new InputError('A brand with this slug already exists');
 
-  const fields = readBrandFields(body);
+  const fields = readBrandFields(env, body);
   if (!fields.has('name')) throw new InputError('name is required');
   const columns = ['slug', ...fields.keys()];
   await execute(
@@ -165,7 +174,7 @@ async function updateBrand(env: Env, row: BrandRow, body: Body): Promise<Respons
   if (isDefaultBrand(row.slug) && BUILT_INTO_VISIBILITY.some((field) => body[field] !== undefined)) {
     throw new InputError("Visibility's links and sign-off are part of its emails. Edit the email instead.");
   }
-  const fields = readBrandFields(body);
+  const fields = readBrandFields(env, body);
   const status = body.status as BrandStatus | undefined;
   if (status !== undefined && status !== 'active' && status !== 'paused') throw new InputError('status must be "active" or "paused"');
 

@@ -230,6 +230,19 @@ export async function handleUnsubscribePage(request: Request, env: Env): Promise
   return unsubscribePage('You are unsubscribed', `<p><strong>${safeEmail}</strong> will not receive any more emails from us.</p>`);
 }
 
+/**
+ * Any other path on a host claimed only for unsubscribe links. People trim a URL
+ * to see whose domain it is; on a domain their email came from, a Cloudflare
+ * error page is the wrong answer and reads as something broken or forged.
+ */
+export function handleUnsubscribeHostLanding(): Response {
+  return unsubscribePage(
+    'Unsubscribe links only',
+    '<p>This address serves the unsubscribe links in our emails and nothing else. Please use the link in the email you received.</p>',
+    404,
+  );
+}
+
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
