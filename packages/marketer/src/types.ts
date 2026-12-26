@@ -93,6 +93,8 @@ export interface Env {
   GROWTH_AGENT_INTERNAL_SECRET?: string;
   /** Optional rollover secret accepted during rotation window */
   INTERNAL_SECRET_ROLLOVER?: string;
+  /** Secret for reports to visibility-analytics; that worker holds the same value. */
+  ANALYTICS_REPORT_SECRET?: string;
   /** Optional override for growth-agent timeout in milliseconds */
   GROWTH_AGENT_TIMEOUT_MS?: string;
   /** Optional override endpoint for outcome feedback posts. */

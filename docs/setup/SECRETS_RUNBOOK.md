@@ -102,6 +102,10 @@ AI Engine secrets (required when `AI_ENGINE` service binding is active):
 - `INTERNAL_SECRET` — bearer token sent as `x-internal-secret` on AI Engine requests
 - `INTERNAL_SECRET_ROLLOVER` — rotation support
 
+Reports to visibility-analytics (opens, clicks, replies):
+
+- `ANALYTICS_REPORT_SECRET` — sent as `x-internal-secret` on those reports only; visibility-analytics must hold the same value. Without it the reports carry `INTERNAL_SECRET`, which analytics may refuse. To change it, set both workers together: refused reports are retried for about 25 minutes.
+
 Skrip integration secrets (required when receiving Skrip outcome webhooks or calling Skrip API):
 
 - `SKRIP_SERVICE_TOKEN` — bearer token for outbound Skrip API calls (required when `SKRIP_BASE_URL` is set)

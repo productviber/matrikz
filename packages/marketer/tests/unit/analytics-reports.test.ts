@@ -28,7 +28,8 @@ describe('reports to visibility-analytics', () => {
     reports = [];
     env = createMockEnv({
       WEBHOOK_TOKEN: 'hook-token',
-      INTERNAL_SECRET: 'shared-secret',
+      INTERNAL_SECRET: 'general-secret',
+      ANALYTICS_REPORT_SECRET: 'reports-secret',
       ANALYTICS: {
         async fetch(url: string, init: RequestInit) {
           reports.push({ url, headers: new Headers(init.headers), body: JSON.parse(String(init.body)) });
@@ -62,11 +63,17 @@ describe('reports to visibility-analytics', () => {
     }), env as any);
   }
 
-  it('presents the secret the two workers share', async () => {
+  it('presents the reports secret, not the one other workers share', async () => {
     await brevo('opened');
     expect(reports).toHaveLength(1);
     expect(reports[0].url).toBe('https://analytics/api/events');
-    expect(reports[0].headers.get('x-internal-secret')).toBe('shared-secret');
+    expect(reports[0].headers.get('x-internal-secret')).toBe('reports-secret');
+  });
+
+  it.each([undefined, '', '  '])('falls back to the general secret while the reports secret is %j', async (unset) => {
+    env.ANALYTICS_REPORT_SECRET = unset;
+    await brevo('opened');
+    expect(reports[0].headers.get('x-internal-secret')).toBe('general-secret');
   });
 
   it('presents it when a refused report is sent again', async () => {
@@ -75,11 +82,12 @@ describe('reports to visibility-analytics', () => {
       event_type: 'outbound.email_opened', attempt_count: 1,
     }]);
     expect(await flushTelemetryFallbackQueue(env as any)).toMatchObject({ replayed: 1 });
-    expect(reports[0].headers.get('x-internal-secret')).toBe('shared-secret');
+    expect(reports[0].headers.get('x-internal-secret')).toBe('reports-secret');
   });
 
   it('sends no secret header when none is configured', async () => {
     delete env.INTERNAL_SECRET;
+    delete env.ANALYTICS_REPORT_SECRET;
     await brevo('opened');
     expect(reports[0].headers.has('x-internal-secret')).toBe(false);
   });
