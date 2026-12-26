@@ -12,11 +12,18 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
 import { unstable_splitSqlQuery } from 'wrangler';
 import { createRealDb, type RealDb } from '../real-db';
 
-const SQL = readFileSync(new URL('../../migrations/0028_suppress_bounced.sql', import.meta.url), 'utf8');
+// Read the way real-db.ts reads migrations: Vite inlines the file at build
+// time, so the test needs no filesystem and no node types.
+const MIGRATION = import.meta.glob<string>('../../migrations/0028_suppress_bounced.sql', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+});
+
+const SQL = Object.values(MIGRATION)[0];
 
 let db: RealDb;
 beforeAll(async () => { db = await createRealDb(); }, 60_000);
