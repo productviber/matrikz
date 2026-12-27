@@ -203,12 +203,34 @@ export async function ensureBrandAccess(request: Request, env: Env): Promise<Acc
   return allow('brand');
 }
 
+/**
+ * Who may post to a webhook endpoint.
+ *
+ * The token may come in a header, or in the URL as ?token=. The URL is there
+ * because some senders cannot set a header at all: Brevo's webhook settings take
+ * a URL and nothing else, so with a header-only check every event it sent was
+ * refused — delivery, bounces, spam reports, the lot — and the endpoint looked
+ * configured while reporting nothing. A secret in a URL is weaker than one in a
+ * header: it is written in the sender's dashboard and may appear in logs along
+ * the way. That is the trade this makes, and it is the same trade every receiver
+ * of Brevo's webhooks makes. It is a shared secret either way, never a
+ * capability on its own.
+ *
+ * Do not read that as "the signature still covers it". Brevo signs nothing, and
+ * verifyWebhookSignature deliberately lets an unsigned payload through when a
+ * token is configured, so for Brevo this token is the whole of the check. What
+ * it guards is bounded: these endpoints record what became of an email we
+ * already sent. Someone holding the token could report a delivery or a bounce
+ * that did not happen, and nothing else.
+ */
 export function ensureWebhookAccess(request: Request, env: Env): AccessDecision {
   const candidates = parseTokenCandidates(env.WEBHOOK_TOKEN, env.WEBHOOK_TOKEN_ROLLOVER);
   // Backward compatible mode: if no webhook token is configured, keep endpoint open.
   if (candidates.length === 0) return allow('webhook');
 
-  const token = request.headers.get('x-webhook-token') ?? getBearerToken(request);
+  const token = request.headers.get('x-webhook-token')
+    ?? getBearerToken(request)
+    ?? new URL(request.url).searchParams.get('token');
   if (!token) return deny('webhook', 401, 'Webhook token required');
   if (!hasMatchingToken(token, candidates)) return deny('webhook', 401, 'Invalid webhook token');
   return allow('webhook');

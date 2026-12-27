@@ -146,6 +146,37 @@ describe('access guards', () => {
       const decision = ensureWebhookAccess(req, env as any);
       expect(decision.ok).toBe(true);
     });
+
+    // Brevo's webhook settings take a URL and nothing else, so a header-only
+    // check refused every event it ever sent.
+    it('allows the token in the URL, for a sender that cannot set a header', () => {
+      const env = createMockEnv({ WEBHOOK_TOKEN: 'webhook-secret' });
+      const req = makeRequest('POST', '/webhooks/brevo?token=webhook-secret');
+      expect(ensureWebhookAccess(req, env as any).ok).toBe(true);
+    });
+
+    it('allows a rollover token in the URL too', () => {
+      const env = createMockEnv({ WEBHOOK_TOKEN: 'new-webhook', WEBHOOK_TOKEN_ROLLOVER: 'old-webhook' as any });
+      const req = makeRequest('POST', '/webhooks/brevo?token=old-webhook');
+      expect(ensureWebhookAccess(req, env as any).ok).toBe(true);
+    });
+
+    it('still refuses a wrong or empty token in the URL', () => {
+      const env = createMockEnv({ WEBHOOK_TOKEN: 'webhook-secret' });
+      for (const query of ['?token=guess', '?token=', '?token=webhook-secret-extra', '?tok=webhook-secret']) {
+        const decision = ensureWebhookAccess(makeRequest('POST', `/webhooks/brevo${query}`), env as any);
+        expect(decision.ok, `refused ${query}`).toBe(false);
+        expect(decision.status).toBe(401);
+      }
+    });
+
+    it('prefers the header when both are given, so a stale URL cannot downgrade one', () => {
+      const env = createMockEnv({ WEBHOOK_TOKEN: 'webhook-secret' });
+      const good = makeRequest('POST', '/webhooks/brevo?token=guess', undefined, { 'x-webhook-token': 'webhook-secret' });
+      expect(ensureWebhookAccess(good, env as any).ok).toBe(true);
+      const bad = makeRequest('POST', '/webhooks/brevo?token=webhook-secret', undefined, { 'x-webhook-token': 'guess' });
+      expect(ensureWebhookAccess(bad, env as any).ok).toBe(false);
+    });
   });
 
   describe('ensureAgenticAccess()', () => {
