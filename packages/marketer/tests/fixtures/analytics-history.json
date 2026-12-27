@@ -1,0 +1,64 @@
+{
+  "type": "outbound.email_history",
+  "source": "visibility-marketing",
+  "schema_version": "v1",
+  "data": {
+    "people": [
+      {
+        "email": "bounced@example.com",
+        "sent_at": 1767225600,
+        "delivered_at": null,
+        "bounced_at": 1767225660,
+        "opened_at": null,
+        "clicked_at": null,
+        "replied_at": null,
+        "stop_reason": "hard_bounce",
+        "stopped_at": 1767225700
+      },
+      {
+        "email": "clicked@example.com",
+        "sent_at": 1767225600,
+        "delivered_at": 1767225660,
+        "bounced_at": null,
+        "opened_at": 1767229200,
+        "clicked_at": 1767229260,
+        "replied_at": null,
+        "stop_reason": null,
+        "stopped_at": null
+      },
+      {
+        "email": "left@example.com",
+        "sent_at": 1767225600,
+        "delivered_at": 1767225660,
+        "bounced_at": null,
+        "opened_at": 1767229200,
+        "clicked_at": null,
+        "replied_at": null,
+        "stop_reason": "unsubscribed",
+        "stopped_at": 1767229300
+      },
+      {
+        "email": "opened@example.com",
+        "sent_at": 1767225600,
+        "delivered_at": 1767225660,
+        "bounced_at": null,
+        "opened_at": 1767229200,
+        "clicked_at": null,
+        "replied_at": null,
+        "stop_reason": null,
+        "stopped_at": null
+      },
+      {
+        "email": "quiet@example.com",
+        "sent_at": 1767225600,
+        "delivered_at": 1767225660,
+        "bounced_at": null,
+        "opened_at": null,
+        "clicked_at": null,
+        "replied_at": null,
+        "stop_reason": null,
+        "stopped_at": null
+      }
+    ]
+  }
+}

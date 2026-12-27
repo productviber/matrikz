@@ -64,6 +64,8 @@ export const EVENT_TYPES = {
   OUTBOUND_WHATSAPP_FAILED: 'outbound.whatsapp_failed',
   OUTBOUND_CHANNEL_FALLBACK: 'outbound.channel_fallback',
   OUTBOUND_UNSUBSCRIBED: 'outbound.unsubscribed',
+  /** What became of past cold emails, for the Copilot in analytics. */
+  OUTBOUND_EMAIL_HISTORY: 'outbound.email_history',
   /** Cold-email prospect completed OAuth — closes the attribution loop. */
   OUTBOUND_PROSPECT_CONVERTED: 'outbound.prospect_converted',
   // ── Audit Funnel Events (from analytics free-audit flow) ──
@@ -410,7 +412,10 @@ export const KV_PREFIX = {
   AFFILIATE_APPLICATION: 'affiliate-application:',
   AFFILIATE_APPLICATIONS_PENDING: 'affiliate-applications:pending',
   EMAIL_CONTEXT: 'email-ctx:',
-  /** "loaded-at": when Brevo's log of past emails was last read to the end. */
+  /**
+   * "loaded-at": when Brevo's log of past emails was last read to the end.
+   * "copied-at": when their results were last copied to the Copilot.
+   */
   EMAIL_HISTORY: 'email-history:',
   USER_CONVERSION: 'user-conversion:',
   DAILY_CONVERSIONS: 'daily-conversions:',

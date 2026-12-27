@@ -45,7 +45,7 @@ export async function brandResults(request: Request, env: Env, row: BrandRow): P
   const scope = [row.slug, days > 0 ? now() - days * 86_400 : 0];
   const isVisibility = isDefaultBrand(row.slug);
 
-  const [emails, people, joined, colleagues, optedOut, unreported, replies, historyLoaded, invitesHeld] = await Promise.all([
+  const [emails, people, joined, colleagues, optedOut, unreported, replies, historyLoaded, invitesHeld, copiedAt] = await Promise.all([
     query<Counts & { series: number; seriesName: string; event: string; key: string }>(
       env.DB,
       `${MAIL}
@@ -119,6 +119,7 @@ export async function brandResults(request: Request, env: Env, row: BrandRow): P
     ),
     env.KV_MARKETING.get(`${KV_PREFIX.EMAIL_HISTORY}loaded-at`),
     isVisibility ? null : inviteBrake(env, row.slug),
+    env.KV_MARKETING.get(`${KV_PREFIX.EMAIL_HISTORY}copied-at`),
   ]);
 
   const peopleIn = new Map(people.map((entry) => [entry.series, entry.people]));
@@ -134,6 +135,8 @@ export async function brandResults(request: Request, env: Env, row: BrandRow): P
     historyLoaded: Boolean(historyLoaded),
     /** Why this brand's listing invitations are waiting, or null. */
     invitesHeld,
+    /** When past results were copied to the Copilot. Left out for brands it does not cover. */
+    ...(isVisibility ? { copiedAt } : {}),
     totals: sum(emails),
     series: [...new Set(emails.map((email) => email.series))].map((id) => {
       const own = emails.filter((email) => email.series === id);

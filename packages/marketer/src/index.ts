@@ -127,6 +127,7 @@ import {
   handleListEmailSends,
   handleProcessEmails,
   handleLoadEmailHistory,
+  handleCopyEmailHistory,
   handleListContacts,
   handleListNotifications,
   handleListShareLeads,
@@ -487,6 +488,9 @@ export default {
       }
       if (method === 'POST' && path === '/api/admin/emails/history') {
         return handleLoadEmailHistory(request, env);
+      }
+      if (method === 'POST' && path === '/api/admin/emails/history/copy') {
+        return handleCopyEmailHistory(request, env);
       }
       // A page to open in a browser. It holds no data and asks for the admin key itself.
       if (method === 'GET' && path === '/admin/brands') {
