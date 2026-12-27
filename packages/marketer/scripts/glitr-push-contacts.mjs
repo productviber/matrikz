@@ -32,6 +32,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 
 const API = process.env.GLITR_API ?? 'https://visibility-marketing.wetechfounders.workers.dev';
+const SITE = process.env.GLITR_SITE ?? 'https://glitr.tryklaros.com';
 const EVENT = 'shop.listing_published';
 
 const args = process.argv.slice(2);
@@ -58,6 +59,45 @@ const rows = JSON.parse(readFileSync(path, 'utf8'));
 const donePath = join(dirname(path), 'pushed.json');
 const done = new Set(existsSync(donePath) ? JSON.parse(readFileSync(donePath, 'utf8')) : []);
 
+// Copied from swarna-worker/src/pages.mjs, which generates the pages. Anything
+// else produces a link to nowhere: a naive slug misses the /hallmark-jewellers
+// root, runs of initials ("g r t" is one word, grt), and the legal words that
+// nameSlug drops. Every URL is checked against the live site before it is
+// pushed, so a drift here shows up as a refusal and not as a dead link in
+// somebody's inbox.
+const ROOT = '/hallmark-jewellers';
+const LEGAL_WORDS = new Set(['pvt', 'private', 'ltd', 'limited', 'llp', 'india', 'the', 'co', 'ms']);
+
+function slug(s) {
+  const words = String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/['’.]/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+  const out = [];
+  let run = '';
+  for (const w of words) {
+    if (w.length === 1) { run += w; continue; }
+    if (run) { out.push(run); run = ''; }
+    out.push(w);
+  }
+  if (run) out.push(run);
+  return out.join('-');
+}
+
+function nameSlug(name) {
+  return slug(name).split('-').filter((w) => w && !LEGAL_WORDS.has(w)).join('-') || 'jeweller';
+}
+
+const listingUrl = (row) =>
+  `${SITE}${ROOT}/${slug(row.st) || 'india'}/${slug(row.city) || 'unknown'}/${nameSlug(row.name)}-bis-${row.id}/`;
+
+/** Refuse to tell someone a page exists unless it does. */
+async function pageExists(url) {
+  try {
+    const res = await fetch(url, { method: 'GET', redirect: 'follow' });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
 /** One entry per address: the listing to name, and how many others it covers. */
 const byEmail = new Map();
 for (const row of rows) {
@@ -77,11 +117,14 @@ console.log(`${rows.length} rows, ${byEmail.size} addresses, ${done.size} pushed
 console.log(`${queue.length} left; this run takes ${batch.length}.`);
 if (!apply) {
   console.log('\nDry run. Add --apply to push. First three:');
-  for (const r of batch.slice(0, 3)) console.log(`  ${r.email}  ${r.name} (${r.city}) +${r.otherListings}`);
+  for (const r of batch.slice(0, 3)) {
+    const url = listingUrl(r);
+    console.log(`  ${r.name} (${r.city}) +${r.otherListings}`);
+    console.log(`    ${url}  ${(await pageExists(url)) ? 'page is live' : 'NO PAGE — would be skipped'}`);
+  }
   process.exit(0);
 }
 
-const slug = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 let pushed = 0;
 const failures = [];
 
@@ -101,10 +144,16 @@ for (const row of batch) {
       shopName: row.name,
       city: row.city,
       state: row.st,
-      listingUrl: `https://glitr.tryklaros.com/${slug(row.st)}/${slug(row.city)}/${slug(row.name)}-bis-${row.id}/`,
+      listingUrl: url,
       otherListings: row.otherListings,
     },
   };
+  const url = listingUrl(row);
+  if (!(await pageExists(url))) {
+    failures.push({ email: row.email, status: 'no page', body: url });
+    continue;
+  }
+
   try {
     const res = await fetch(`${API}/api/brands/glitr/events`, {
       method: 'POST',
