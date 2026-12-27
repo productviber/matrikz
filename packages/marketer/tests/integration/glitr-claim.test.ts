@@ -127,6 +127,8 @@ describe('the Glitr claim email', () => {
     // Glitr selected it: every BIS-registered jeweller has a page, so a claim of
     // selection would be false in front of 9,272 readers who cannot check it.
     expect(email.htmlContent).toContain('BIS hallmark jewellers');
+    // The city disambiguates the 441 addresses that answer for more than one shop.
+    expect(email.htmlContent).toContain('Jabalpur');
     expect(email.htmlContent).not.toMatch(/prestigious|top choice|hand-?picked|selected/i);
 
     // The way out is on Glitr's own domain, and clodo.dev is nowhere in it.
