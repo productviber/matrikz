@@ -204,33 +204,26 @@ export async function ensureBrandAccess(request: Request, env: Env): Promise<Acc
 }
 
 /**
- * Who may post to a webhook endpoint.
+ * Who may post to a webhook endpoint. Header only, on purpose.
  *
- * The token may come in a header, or in the URL as ?token=. The URL is there
- * because some senders cannot set a header at all: Brevo's webhook settings take
- * a URL and nothing else, so with a header-only check every event it sent was
- * refused — delivery, bounces, spam reports, the lot — and the endpoint looked
- * configured while reporting nothing. A secret in a URL is weaker than one in a
- * header: it is written in the sender's dashboard and may appear in logs along
- * the way. That is the trade this makes, and it is the same trade every receiver
- * of Brevo's webhooks makes. It is a shared secret either way, never a
- * capability on its own.
+ * Brevo can send one: a webhook registered with auth {type: bearer, token}
+ * carries it as an Authorization header, which getBearerToken reads. Verified
+ * against the API — Brevo accepts that config and stores it. A webhook
+ * registered without it gets 401 here, which is what had happened; the fix is to
+ * register it with auth, not to accept the token somewhere weaker.
  *
- * Do not read that as "the signature still covers it". Brevo signs nothing, and
- * verifyWebhookSignature deliberately lets an unsigned payload through when a
- * token is configured, so for Brevo this token is the whole of the check. What
- * it guards is bounded: these endpoints record what became of an email we
- * already sent. Someone holding the token could report a delivery or a bounce
- * that did not happen, and nothing else.
+ * So no ?token= fallback. It would put a shared secret in the sender's
+ * dashboard and in every log along the way, and buy nothing Brevo cannot
+ * already do. Note what this token is the whole of: Brevo signs nothing, and
+ * verifyWebhookSignature lets an unsigned payload through by design when a
+ * token is configured.
  */
 export function ensureWebhookAccess(request: Request, env: Env): AccessDecision {
   const candidates = parseTokenCandidates(env.WEBHOOK_TOKEN, env.WEBHOOK_TOKEN_ROLLOVER);
   // Backward compatible mode: if no webhook token is configured, keep endpoint open.
   if (candidates.length === 0) return allow('webhook');
 
-  const token = request.headers.get('x-webhook-token')
-    ?? getBearerToken(request)
-    ?? new URL(request.url).searchParams.get('token');
+  const token = request.headers.get('x-webhook-token') ?? getBearerToken(request);
   if (!token) return deny('webhook', 401, 'Webhook token required');
   if (!hasMatchingToken(token, candidates)) return deny('webhook', 401, 'Invalid webhook token');
   return allow('webhook');

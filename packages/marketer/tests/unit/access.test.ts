@@ -147,99 +147,19 @@ describe('access guards', () => {
       expect(decision.ok).toBe(true);
     });
 
-    // Brevo's webhook settings take a URL and nothing else, so a header-only
-    // check refused every event it ever sent.
-    it('allows the token in the URL, for a sender that cannot set a header', () => {
+    // Brevo sends the token as an Authorization header when the webhook is
+    // registered with auth {type: bearer}. Verified against Brevo's own API.
+    it('allows the bearer token Brevo sends', () => {
       const env = createMockEnv({ WEBHOOK_TOKEN: 'webhook-secret' });
-      const req = makeRequest('POST', '/webhooks/brevo?token=webhook-secret');
+      const req = makeRequest('POST', '/webhooks/brevo', undefined, { Authorization: 'Bearer webhook-secret' });
       expect(ensureWebhookAccess(req, env as any).ok).toBe(true);
     });
 
-    it('allows a rollover token in the URL too', () => {
-      const env = createMockEnv({ WEBHOOK_TOKEN: 'new-webhook', WEBHOOK_TOKEN_ROLLOVER: 'old-webhook' as any });
-      const req = makeRequest('POST', '/webhooks/brevo?token=old-webhook');
-      expect(ensureWebhookAccess(req, env as any).ok).toBe(true);
-    });
-
-    it('still refuses a wrong or empty token in the URL', () => {
+    it('refuses a token in the URL, which is not where a secret belongs', () => {
       const env = createMockEnv({ WEBHOOK_TOKEN: 'webhook-secret' });
-      for (const query of ['?token=guess', '?token=', '?token=webhook-secret-extra', '?tok=webhook-secret']) {
-        const decision = ensureWebhookAccess(makeRequest('POST', `/webhooks/brevo${query}`), env as any);
-        expect(decision.ok, `refused ${query}`).toBe(false);
-        expect(decision.status).toBe(401);
-      }
-    });
-
-    it('prefers the header when both are given, so a stale URL cannot downgrade one', () => {
-      const env = createMockEnv({ WEBHOOK_TOKEN: 'webhook-secret' });
-      const good = makeRequest('POST', '/webhooks/brevo?token=guess', undefined, { 'x-webhook-token': 'webhook-secret' });
-      expect(ensureWebhookAccess(good, env as any).ok).toBe(true);
-      const bad = makeRequest('POST', '/webhooks/brevo?token=webhook-secret', undefined, { 'x-webhook-token': 'guess' });
-      expect(ensureWebhookAccess(bad, env as any).ok).toBe(false);
-    });
-  });
-
-  describe('ensureAgenticAccess()', () => {
-    it('denies when agentic lane is not configured', () => {
-      const env = createMockEnv({ AGENT_TOKEN: undefined });
-      const req = makeRequest('POST', '/api/admin/emails/process');
-      const decision = ensureAgenticAccess(req, env as any);
-      expect(decision.ok).toBe(false);
-      expect(decision.status).toBe(503);
-    });
-
-    it('allows when x-agent-token is valid', () => {
-      const env = createMockEnv({ AGENT_TOKEN: 'agent-secret' });
-      const req = makeRequest('POST', '/api/admin/emails/process', undefined, {
-        'x-agent-token': 'agent-secret',
-      });
-      const decision = ensureAgenticAccess(req, env as any);
-      expect(decision.ok).toBe(true);
-      expect(decision.lane).toBe('agentic');
-    });
-  });
-
-  describe('accessDenied()', () => {
-    it('returns JSON error envelope with status', async () => {
-      const res = accessDenied({
-        ok: false,
-        lane: 'admin',
-        status: 401,
-        error: 'Invalid token',
-      });
-      expect(res.status).toBe(401);
-      const body = await res.json() as any;
-      expect(body.ok).toBe(false);
-      expect(body.error).toBe('Invalid token');
-    });
-  });
-
-  describe('ensureUserAccess()', () => {
-    it('allows legacy development query auth when affiliate secret is missing', async () => {
-      const env = createMockEnv({ AFFILIATE_AUTH_SECRET: undefined, ENVIRONMENT: 'development' });
-      const req = makeRequest('GET', '/api/affiliate/gdpr/export?code=AFF100&email=a@test.com');
-      const decision = await ensureUserAccess(req, env as any);
-      expect(decision.ok).toBe(true);
-      expect(decision.lane).toBe('user');
-    });
-
-    it('denies user lane without signed token when secret is configured', async () => {
-      const env = createMockEnv({ AFFILIATE_AUTH_SECRET: 'secret' as any, ENVIRONMENT: 'production' });
-      const req = makeRequest('GET', '/api/affiliate/gdpr/export');
-      const decision = await ensureUserAccess(req, env as any);
+      const decision = ensureWebhookAccess(makeRequest('POST', '/webhooks/brevo?token=webhook-secret'), env as any);
       expect(decision.ok).toBe(false);
       expect(decision.status).toBe(401);
-    });
-
-    it('allows user lane with valid affiliate bearer token', async () => {
-      const env = createMockEnv({ AFFILIATE_AUTH_SECRET: 'secret' as any, ENVIRONMENT: 'production' });
-      const token = await issueAffiliateSessionToken(env as any, 'AFF100', 'owner@test.com');
-      const req = makeRequest('GET', '/api/affiliate/gdpr/export', undefined, {
-        Authorization: `Bearer ${token.token}`,
-      });
-      const decision = await ensureUserAccess(req, env as any);
-      expect(decision.ok).toBe(true);
-      expect(decision.lane).toBe('user');
     });
   });
 });

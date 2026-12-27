@@ -97,11 +97,23 @@ await reconcile({
   description: 'visibility-marketing delivery feedback',
 });
 
-await reconcile({
-  type: 'inbound',
-  url: INBOUND_URL,
-  description: 'visibility-marketing replies',
-});
+// Inbound is off unless asked for. Brevo rejects it without an events list, and
+// it only ever fires for a domain whose MX records point at Brevo. tryklaros.com
+// points at Cloudflare Email Routing, which forwards replies to a person's
+// inbox — which is where the Glitr campaign's replies have to land, since a
+// reply is how a shop claims its page. Registering an inbound webhook for that
+// domain would create something that cannot fire and suggests replies are being
+// handled when a human is handling them.
+if (process.argv.includes('--with-inbound')) {
+  await reconcile({
+    type: 'inbound',
+    url: INBOUND_URL,
+    events: ['inboundEmailProcessed'],
+    description: 'visibility-marketing replies',
+  });
+} else {
+  console.log('\nInbound not touched. Pass --with-inbound for an account whose MX points at Brevo.');
+}
 
 if (!process.argv.includes('--apply')) {
   console.log('\nNothing changed. Re-run with --apply to create or update them.');
