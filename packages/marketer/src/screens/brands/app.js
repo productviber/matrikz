@@ -442,10 +442,17 @@
           results.optedOut > 0 && h('li', {}, `${count(results.optedOut, 'person', 'people')} asked not to be emailed again.`),
           !results.repliesCounted && inbox && h('li', {}, `Replies go to ${inbox} and are not counted here.`),
           results.unreported > 0 && results.historyLoaded && h('li', {}, `Brevo has no record of ${count(results.unreported, 'email')}, so percentages leave ${results.unreported === 1 ? 'it' : 'them'} out.`))),
+      results.invitesHeld && h('div', { class: 'notice' }, heldText(results.invitesHeld)),
       results.unreported > 0 && !results.historyLoaded && historyNotice(results.unreported),
       known >= 50 && totals.refused / known > 0.05 && h('div', { class: 'notice' },
         `${share(totals.refused, known)} of emails did not arrive. Above 5%, mail services start to treat a sender as spam, so check the addresses before sending more.`),
       results.series.map((series) => seriesResults(brand, series)));
+  }
+
+  function heldText({ reason, sent, count: n }) {
+    if (reason === 'no_reports') return `Invitations are on hold. ${count(n, 'was', 'were')} sent more than a day ago and Brevo has not said whether any arrived. Check that Brevo’s webhook is set up for this brand.`;
+    const why = reason === 'bounces' ? 'did not arrive' : 'were reported as spam';
+    return `Invitations are on hold: ${n} of the ${sent} sent in the last 7 days ${why}. They stay queued and start again as those days pass. Check the addresses before then.`;
   }
 
   function historyNotice(unreported) {

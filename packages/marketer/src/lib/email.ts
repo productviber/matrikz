@@ -23,7 +23,7 @@ import { query, queryOne, execute, now } from './db';
 import { runWithConcurrency } from './concurrency';
 import { isUnsubscribed } from '../routes/gdpr';
 import { addSuppression, hasOnlyEverBounced, isSuppressed } from './suppression';
-import { loadDailyDeliverability } from './deliverability';
+import { inviteBrake, loadDailyDeliverability } from './deliverability';
 import { executeSecondaryChannels } from './channel-orchestrator';
 import { getSubjectAllActiveChannels } from './growth/context';
 import {
@@ -40,7 +40,7 @@ import {
 import { builtInTemplate, interpolate, listPlaceholders, renderTemplate } from './email/renderer';
 import { brandPlaceholders, cleanSubject, composeBrandEmail } from './email/brand-email';
 import { sendWithProvider } from './email/provider';
-import { getBrandContact } from './brand-contacts';
+import { LISTING_INVITE, getBrandContact } from './brand-contacts';
 import { coldSendCountKey, DEFAULT_BRAND, emailApiKeyFor, isDefaultBrand, listActiveBrands, type Brand } from './brands';
 import { emitTelemetryEvent } from './telemetry';
 import {
@@ -571,7 +571,7 @@ async function processDueEmailsForBrand(
   if (!brand.sender) return 0;
   const currentTime = now();
 
-  const dueSends = await query<DueSend>(
+  const loadDue = (without: string) => query<DueSend>(
     env.DB,
     `SELECT es.*, est.subject, est.template_key, est.step_order, seq.name as sequence_name, seq.trigger_event,
             tpl.subject AS edited_subject, tpl.html AS edited_html
@@ -580,11 +580,21 @@ async function processDueEmailsForBrand(
      JOIN email_sequences seq ON es.sequence_id = seq.id
      ${brand.isDefault ? 'LEFT JOIN' : 'JOIN'} email_templates tpl
        ON tpl.brand = seq.brand AND tpl.template_key = est.template_key AND tpl.is_live = 1
-     WHERE es.status = '${EMAIL_STATUS.SCHEDULED}' AND es.scheduled_at <= ? AND seq.brand = ?
+     WHERE es.status = '${EMAIL_STATUS.SCHEDULED}' AND es.scheduled_at <= ? AND seq.brand = ? AND seq.trigger_event <> ?
      ORDER BY es.scheduled_at ASC
      LIMIT ?`,
-    [currentTime, brand.slug, batchSize]
+    [currentTime, brand.slug, without, batchSize]
   );
+
+  let dueSends = await loadDue('');
+  if (dueSends.some((send) => send.trigger_event === LISTING_INVITE)) {
+    const brake = await inviteBrake(env, brand.slug);
+    if (brake) {
+      console.error(`[Email] ${brand.slug} invitations held (${brake.reason}: ${brake.count} of ${brake.sent} in 7 days). They stay scheduled.`);
+      // Ask again without them, or a queue of held invitations would fill every batch and keep back a welcome email.
+      dueSends = await loadDue(LISTING_INVITE);
+    }
+  }
 
   if (dueSends.length === 0) return 0;
 

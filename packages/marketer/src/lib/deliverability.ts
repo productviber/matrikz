@@ -1,6 +1,7 @@
 import type { Env } from '../types';
-import { KV_PREFIX } from '../constants';
-import { queryOne } from './db';
+import { COMPLIANCE, EMAIL_STATUS, KV_PREFIX } from '../constants';
+import { LISTING_INVITE } from './brand-contacts';
+import { now, queryOne } from './db';
 
 export interface DailyDeliverability {
   delivered: number;
@@ -87,4 +88,56 @@ function normalize(value: Partial<DailyDeliverability> | null): DailyDeliverabil
     clicked: Number(value?.clicked ?? 0),
     replied: Number(value?.replied ?? 0),
   };
+}
+
+export interface InviteBrake {
+  reason: 'bounces' | 'complaints' | 'no_reports';
+  /** Invitations sent in the period, and how many of them went wrong. */
+  sent: number;
+  count: number;
+}
+
+const BRAKE_DAYS = 7;
+const BRAKE_MIN_EMAILS = 10;
+
+/**
+ * Why a brand's listing invitations must wait, or null when they may go out.
+ *
+ * Same limits as the cold-outreach brake, measured differently. That one reads
+ * yesterday across every brand; a brand sending 25 a day from its own domain
+ * would stop for a day and then carry on into the same bad list. This reads the
+ * brand's own invitations over a week, so it lets go as the bad days age out.
+ *
+ * No reports at all also stops them: with nothing coming back from the provider
+ * the bounce rate reads zero whatever is happening.
+ */
+export async function inviteBrake(env: Env, brand: string): Promise<InviteBrake | null> {
+  const ts = now();
+  const since = ts - BRAKE_DAYS * 86_400;
+  const week = await queryOne<{ sent: number; settled: number; arrived: number; refused: number; complained: number }>(
+    env.DB,
+    `WITH invites AS (
+       SELECT es.contact_email AS email, es.sent_at,
+              COALESCE(es.delivered_at, es.opened_at, es.clicked_at, es.unsubscribe_clicked_at, es.replied_at) IS NOT NULL AS arrived,
+              es.bounced_at IS NOT NULL AS refused
+         FROM email_sends es JOIN email_sequences seq ON seq.id = es.sequence_id
+        WHERE seq.brand = ? AND seq.trigger_event = '${LISTING_INVITE}' AND es.status = '${EMAIL_STATUS.SENT}' AND es.sent_at >= ?
+     )
+     SELECT COUNT(*) AS sent,
+            COALESCE(SUM(sent_at < ?), 0) AS settled,
+            COALESCE(SUM(arrived), 0) AS arrived,
+            COALESCE(SUM(refused AND NOT arrived), 0) AS refused,
+            (SELECT COUNT(DISTINCT i.email) FROM invites i JOIN suppression_list s ON s.email = lower(i.email)
+              WHERE s.reason = 'spam_complaint' AND s.created_at >= i.sent_at) AS complained
+       FROM invites`,
+    [brand, since, ts - 86_400],
+  );
+  if (!week) return null;
+  const { sent, settled, arrived, refused, complained } = week;
+  const known = arrived + refused;
+  if (known === 0) return settled >= BRAKE_MIN_EMAILS ? { reason: 'no_reports', sent, count: settled } : null;
+  if (known < BRAKE_MIN_EMAILS) return null;
+  if (complained / known > COMPLIANCE.MAX_COMPLAINT_RATE) return { reason: 'complaints', sent, count: complained };
+  if (refused / known > COMPLIANCE.MAX_BOUNCE_RATE) return { reason: 'bounces', sent, count: refused };
+  return null;
 }

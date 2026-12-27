@@ -10,6 +10,7 @@ import { EMAIL_STATUS, KV_PREFIX, PERSONAL_EMAIL_DOMAINS } from '../../constants
 import { LISTING_INVITE } from '../../lib/brand-contacts';
 import { isDefaultBrand, type BrandRow } from '../../lib/brands';
 import { now, query, queryOne } from '../../lib/db';
+import { inviteBrake } from '../../lib/deliverability';
 import { ok } from '../../lib/response';
 import { parsePositiveIntParam } from './admin-lib';
 
@@ -44,7 +45,7 @@ export async function brandResults(request: Request, env: Env, row: BrandRow): P
   const scope = [row.slug, days > 0 ? now() - days * 86_400 : 0];
   const isVisibility = isDefaultBrand(row.slug);
 
-  const [emails, people, joined, colleagues, optedOut, unreported, replies, historyLoaded] = await Promise.all([
+  const [emails, people, joined, colleagues, optedOut, unreported, replies, historyLoaded, invitesHeld] = await Promise.all([
     query<Counts & { series: number; seriesName: string; event: string; key: string }>(
       env.DB,
       `${MAIL}
@@ -117,6 +118,7 @@ export async function brandResults(request: Request, env: Env, row: BrandRow): P
       [row.slug],
     ),
     env.KV_MARKETING.get(`${KV_PREFIX.EMAIL_HISTORY}loaded-at`),
+    isVisibility ? null : inviteBrake(env, row.slug),
   ]);
 
   const peopleIn = new Map(people.map((entry) => [entry.series, entry.people]));
@@ -130,6 +132,8 @@ export async function brandResults(request: Request, env: Env, row: BrandRow): P
     /** Replies are only counted once Brevo is set up to receive them. */
     repliesCounted: Boolean(replies?.any),
     historyLoaded: Boolean(historyLoaded),
+    /** Why this brand's listing invitations are waiting, or null. */
+    invitesHeld,
     totals: sum(emails),
     series: [...new Set(emails.map((email) => email.series))].map((id) => {
       const own = emails.filter((email) => email.series === id);

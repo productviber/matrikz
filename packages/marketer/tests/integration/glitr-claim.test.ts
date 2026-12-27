@@ -229,4 +229,80 @@ describe('a claimed listing', () => {
     expect(await event('shop.listing_published', 'shop@example.com')).toMatchObject({ enrolled: 0, reason: 'already_enrolled' });
     expect(await event('user.signup', 'a@example.com')).toMatchObject({ enrolled: 0, reason: 'no_active_series' });
   });
+
+  describe('the brake on invitations', () => {
+    const DAY = 86_400;
+    /** Invitations already sent, `daysAgo`, with what Brevo said about them. */
+    async function past(outcomes: { arrived?: number; bounced?: number; silent?: number }, daysAgo = 2) {
+      const [{ id, step }] = await db.all<{ id: number; step: number }>(
+        `SELECT seq.id, est.id AS step FROM email_sequences seq JOIN email_steps est ON est.sequence_id = seq.id WHERE seq.brand = 'glitr' AND seq.trigger_event = 'shop.listing_published'`);
+      const at = Math.floor(Date.now() / 1000) - daysAgo * DAY;
+      for (const [kind, n] of Object.entries(outcomes)) {
+        for (let i = 0; i < n!; i++) {
+          await db.run(`INSERT INTO email_sends (contact_email, sequence_id, step_id, status, scheduled_at, sent_at, delivered_at, bounced_at) VALUES (?, ?, ?, 'sent', ?, ?, ?, ?)`,
+            `${kind}${i}-${daysAgo}@example.net`, id, step, at, at, kind === 'arrived' ? at : null, kind === 'bounced' ? at : null);
+        }
+      }
+    }
+    const run = async () => {
+      await event('shop.listing_published', 'next@example.com');
+      await db.run(`UPDATE email_sends SET scheduled_at = 0 WHERE status = 'scheduled'`);
+      return processDueEmails(env, 50, { force: true });
+    };
+    const held = async () => (await admin('GET', '/glitr/results')).body.data.invitesHeld;
+
+    it('holds them above 5% bounced, and keeps them queued', async () => {
+      await past({ arrived: 18, bounced: 2 });
+      expect(await run()).toBe(0);
+      expect(await mail('next@example.com')).toEqual(['scheduled']);
+      expect(await held()).toEqual({ reason: 'bounces', sent: 20, count: 2 });
+    });
+
+    it('lets them go at 5% or less, and before there is enough to judge', async () => {
+      await past({ arrived: 19, bounced: 1 });
+      expect(await run()).toBe(1);
+      expect(await held()).toBe(null);
+      await db.run('DELETE FROM email_sends');
+      await past({ arrived: 4, bounced: 4 });
+      expect(await run()).toBe(1);
+    });
+
+    it('lets go once the bad days are a week old', async () => {
+      await past({ bounced: 20 }, 8);
+      expect(await run()).toBe(1);
+    });
+
+    it('holds them after a spam complaint', async () => {
+      await past({ arrived: 20 });
+      await db.run(`INSERT INTO suppression_list (email, reason, source, created_at) VALUES ('arrived0-2@example.net', 'spam_complaint', 'brevo_webhook', unixepoch())`);
+      expect(await run()).toBe(0);
+      expect(await held()).toMatchObject({ reason: 'complaints', count: 1 });
+    });
+
+    it('holds them when nothing is reported back, but gives reports a day to come', async () => {
+      await past({ silent: 25 }, 0.5);
+      expect(await run()).toBe(1);
+      await db.run('DELETE FROM email_sends');
+      await past({ silent: 25 }, 2);
+      expect(await run()).toBe(0);
+      expect(await held()).toMatchObject({ reason: 'no_reports', count: 25 });
+    });
+
+    it('is not set off by another brand, and does not keep back a welcome email', async () => {
+      await db.run(`INSERT INTO email_sends (contact_email, sequence_id, step_id, status, scheduled_at, sent_at, bounced_at)
+        SELECT 'v' || seq.id || '@example.net', seq.id, est.id, 'sent', 0, unixepoch() - 90000, unixepoch() FROM email_sequences seq JOIN email_steps est ON est.sequence_id = seq.id WHERE seq.brand = 'visibility'`);
+      expect(await held()).toBe(null);
+
+      await admin('PUT', '/glitr/emails/welcome', { subject: 'Welcome', html: '<p>Hello</p>' });
+      const seq = await admin('POST', '/glitr/sequences', { name: 'Welcome', event: 'user.signup', steps: [{ emailKey: 'welcome', delayDays: 0 }] });
+      await admin('PUT', `/glitr/sequences/${seq.body.data.id}`, { active: true });
+      await past({ bounced: 20 });
+      for (let i = 0; i < 4; i++) await event('shop.listing_published', `q${i}@example.com`, PAGE.replace('bis-1', `bis-9${i}`));
+      await event('user.signup', 'owner@example.com');
+      await db.run(`UPDATE email_sends SET scheduled_at = id WHERE status = 'scheduled'`);
+      // A batch smaller than the held queue in front of it.
+      expect(await processDueEmails(env, 3, { force: true })).toBe(1);
+      expect(sent.map((e) => e.to[0].email)).toEqual(['owner@example.com']);
+    });
+  });
 });
