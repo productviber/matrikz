@@ -537,14 +537,22 @@ function visibilityValues(key: string, context: Record<string, unknown>): Record
 }
 
 /** Renders saved wording, or unsaved `subject` / `html` from the request, with made-up values. */
-async function renderEmail(env: Env, row: BrandRow, key: string, body: Body) {
+/**
+ * Render one of a brand's emails. `recipient` is who it is addressed to, which
+ * a preview does not have and a test send does: a test is a real email to a real
+ * person, and the way out inside it has to be theirs. Rendered against the
+ * sample address, a test send carries an unsubscribe link for sam@example.com —
+ * clicking it would report success while leaving the reader subscribed, which is
+ * the one thing a test send exists to prove.
+ */
+async function renderEmail(env: Env, row: BrandRow, key: string, body: Body, recipient?: string) {
   const { live, html: savedHtml } = await findEmail(env, row, key);
   const brand: Brand = toBrand(env, row);
   const edited = body.html !== undefined ? checkWording(body.subject, body.html, !brand.isDefault) : null;
   const html = edited?.html ?? savedHtml;
   if (!html) throw new InputError('This email has not been written yet');
 
-  const to = 'sam@example.com';
+  const to = recipient ?? 'sam@example.com';
   const sample = body.sample && typeof body.sample === 'object' ? body.sample as Body : {};
   const context = { ...SAMPLE_VALUES, ...sample, contactEmail: to };
   const subject = edited ? edited.subject : live?.subject ?? null;
@@ -570,7 +578,7 @@ async function sendTestEmail(env: Env, row: BrandRow, key: string, body: Body): 
 
   const { sender, unsubscribeBase } = toBrand(env, row);
   if (!sender) throw new InputError('Set a sender name and email first');
-  const email = await renderEmail(env, row, key, body);
+  const email = await renderEmail(env, row, key, body, to);
   if (email.missing.length > 0) throw new InputError(`No sample value for: ${email.missing.join(', ')}. Add them under "sample".`);
   if (env.ENVIRONMENT === 'development' || !emailApiKeyFor(env, row.slug)) return ok({ sent: false, reason: 'Sending is off in this environment' });
 

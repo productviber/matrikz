@@ -698,3 +698,28 @@ describe('how many a brand may send in a day', () => {
     expect((await admin('GET', '/beeline')).body.data.dailySendLimit).toBe(null);
   });
 });
+
+describe('a test send', () => {
+  it('carries the way out of the person it is sent to, not the sample one', async () => {
+    await setUpBeeline();
+    await admin('PUT', '/beeline', { unsubscribeBase: 'https://mail.tryklaros.com' });
+
+    const res = await admin('POST', '/beeline/emails/welcome/test', { to: 'Owner@Example.com' });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.data.sent).toBe(true);
+
+    const [email] = sent;
+    // Both the footer link and the header must name the reader. A test send is a
+    // real email, and clicking the link in one is how the way out gets checked.
+    expect(email.htmlContent).toContain('unsubscribe?email=owner%40example.com');
+    expect(email.htmlContent).not.toContain('sam%40example.com');
+    expect(email.headers['List-Unsubscribe']).toContain('owner%40example.com');
+  });
+
+  it('still previews against the sample address, which has no recipient', async () => {
+    await setUpBeeline();
+    const preview = await admin('POST', '/beeline/emails/welcome/preview', {});
+    expect(preview.status).toBe(200);
+    expect(preview.body.data.html).toContain('sam%40example.com');
+  });
+});
