@@ -114,13 +114,14 @@ For brands other than Visibility. `Authorization: Bearer <the brand's event key>
 | Event | Contact becomes | Queued emails cancelled |
 |---|---|---|
 | `outbound.prospect_discovered` | `prospect` (skipped for personal, known and do-not-contact addresses) | none |
-| `lead.captured`, `user.signup` | `lead` | cold emails |
+| `shop.listing_published` | `prospect` (skipped if the person is known or the listing is claimed) | none |
+| `lead.captured`, `user.signup` | `lead` | cold emails and listing invitations; a signup with a `listingUrl` also stops invitations to that listing's other addresses |
 | `trial.started` | `trial` | cold emails |
 | `user.converted` | `customer` | all of that brand's |
 | `user.churned` | `churned` | all of that brand's |
 | anything else | unchanged (`lead` if new) | none |
 
-The person is then enrolled in the brand's series for that event. Response: `{ "ok": true, "data": { "event", "status", "enrolled", "reason"? } }`.
+The person is then enrolled in the brand's series for that event. When `enrolled` is 0, `reason` says why: `do_not_contact`, `personal_address`, `already_known`, `already_claimed`, `already_enrolled`, `brand_not_active` or `no_active_series`. Response: `{ "ok": true, "data": { "event", "status", "enrolled", "reason"? } }`.
 
 ### Event Ingestion Response
 

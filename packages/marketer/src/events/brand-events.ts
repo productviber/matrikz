@@ -13,9 +13,9 @@
 
 import type { Env } from '../types';
 import { EVENT_SECURITY, EVENT_TYPES, KV_PREFIX, PATTERNS, isPersonalEmail } from '../constants';
-import { getBrandContact, saveBrandContact, type ContactStatus } from '../lib/brand-contacts';
+import { LISTING_INVITE, getBrandContact, invitedToListing, isListingClaimed, saveBrandContact, type ContactStatus } from '../lib/brand-contacts';
 import { getBrandRow } from '../lib/brands';
-import { now } from '../lib/db';
+import { now, queryOne } from '../lib/db';
 import { cancelPendingEmails, enrollInSequences } from '../lib/email';
 import { badRequest, json, notFound, ok } from '../lib/response';
 import { isSuppressed } from '../lib/suppression';
@@ -26,6 +26,7 @@ const EVENT_NAME = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/;
 
 const STATUS_AFTER: Record<string, ContactStatus> = {
   [EVENT_TYPES.OUTBOUND_PROSPECT_DISCOVERED]: 'prospect',
+  [LISTING_INVITE]: 'prospect',
   [EVENT_TYPES.LEAD_CAPTURED]: 'lead',
   [EVENT_TYPES.USER_SIGNUP]: 'lead',
   'trial.started': 'trial',
@@ -34,12 +35,14 @@ const STATUS_AFTER: Record<string, ContactStatus> = {
 };
 
 /** Which queued emails stop making sense once this has happened. */
-const CANCELS: Record<string, string | undefined> = {
-  [EVENT_TYPES.LEAD_CAPTURED]: 'outbound.*',
-  [EVENT_TYPES.USER_SIGNUP]: 'outbound.*',
-  'trial.started': 'outbound.*',
-  [EVENT_TYPES.USER_CONVERTED]: undefined,
-  [EVENT_TYPES.USER_CHURNED]: undefined,
+const COLD = ['outbound.*', LISTING_INVITE];
+const EVERYTHING = [undefined];
+const CANCELS: Record<string, (string | undefined)[]> = {
+  [EVENT_TYPES.LEAD_CAPTURED]: COLD,
+  [EVENT_TYPES.USER_SIGNUP]: COLD,
+  'trial.started': COLD,
+  [EVENT_TYPES.USER_CONVERTED]: EVERYTHING,
+  [EVENT_TYPES.USER_CHURNED]: EVERYTHING,
 };
 
 const RANK: Record<ContactStatus, number> = { prospect: 0, churned: 1, engaged: 1, lead: 2, trial: 3, customer: 4 };
@@ -119,6 +122,13 @@ async function applyEvent(
     if (status && status !== 'prospect') return { status, enrolled: 0, reason: 'already_known' };
   }
 
+  const listingUrl = typeof data.listingUrl === 'string' ? data.listingUrl : '';
+  if (event === LISTING_INVITE) {
+    const status = contact?.status ?? null;
+    if (status && status !== 'prospect') return { status, enrolled: 0, reason: 'already_known' };
+    if (listingUrl && await isListingClaimed(env, brand, listingUrl)) return { status, enrolled: 0, reason: 'already_claimed' };
+  }
+
   // Keep what earlier events said, so a later email can still use the name given at signup.
   const merged = { ...(contact?.metadata ? JSON.parse(contact.metadata) as Record<string, unknown> : {}), ...data };
   const details = JSON.stringify(merged).length <= MAX_BODY_CHARS ? merged : data;
@@ -132,10 +142,18 @@ async function applyEvent(
     convertedAt: event === EVENT_TYPES.USER_CONVERTED ? now() : null,
   });
 
-  if (event in CANCELS) await cancelPendingEmails(env, email, CANCELS[event], brand);
+  for (const series of CANCELS[event] ?? []) await cancelPendingEmails(env, email, series, brand);
+  // Only once the claim is approved: anyone can start one, and that must not silence the shop's own invitation.
+  if (event === EVENT_TYPES.USER_SIGNUP && listingUrl) {
+    for (const invited of await invitedToListing(env, brand, listingUrl)) await cancelPendingEmails(env, invited, LISTING_INVITE, brand);
+  }
 
   if (doNotContact) return { status, enrolled: 0, reason: 'do_not_contact' };
   // Nothing queues up while a brand is off, so turning it on does not send stale emails.
   if (!isActive) return { status, enrolled: 0, reason: 'brand_not_active' };
-  return { status, enrolled: await enrollInSequences(env, email, event, details, null, brand) };
+  const enrolled = await enrollInSequences(env, email, event, details, null, brand);
+  if (enrolled > 0) return { status, enrolled };
+  // Say why, so the caller can tell "they have it already" from "nobody will get this".
+  const series = await queryOne(env.DB, `SELECT id FROM email_sequences WHERE trigger_event = ? AND is_active = 1 AND brand = ? LIMIT 1`, [event, brand]);
+  return { status, enrolled, reason: series ? 'already_enrolled' : 'no_active_series' };
 }

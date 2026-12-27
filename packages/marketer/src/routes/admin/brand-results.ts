@@ -7,6 +7,7 @@
 
 import type { Env } from '../../types';
 import { EMAIL_STATUS, KV_PREFIX, PERSONAL_EMAIL_DOMAINS } from '../../constants';
+import { LISTING_INVITE } from '../../lib/brand-contacts';
 import { isDefaultBrand, type BrandRow } from '../../lib/brands';
 import { now, query, queryOne } from '../../lib/db';
 import { ok } from '../../lib/response';
@@ -21,7 +22,7 @@ const MAX_DAYS = 3650;
 const MAIL = `
   WITH mail AS (
     SELECT es.contact_email AS email, es.sequence_id, es.step_id, es.sent_at,
-           seq.trigger_event LIKE 'outbound.%' AS cold,
+           (seq.trigger_event LIKE 'outbound.%' OR seq.trigger_event = '${LISTING_INVITE}') AS cold,
            COALESCE(es.delivered_at, es.opened_at, es.clicked_at, es.unsubscribe_clicked_at, es.replied_at) IS NOT NULL AS arrived,
            es.bounced_at IS NOT NULL AS refused,
            COALESCE(es.opened_at, es.clicked_at) IS NOT NULL AS opened,

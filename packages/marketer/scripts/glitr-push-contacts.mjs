@@ -126,9 +126,18 @@ if (!apply) {
 }
 
 let pushed = 0;
+let stopped = '';
+/** Taken by the worker, which chose not to email them: unsubscribed, already claimed, already queued. */
+const skipped = {};
 const failures = [];
 
 for (const row of batch) {
+  const url = listingUrl(row);
+  if (!(await pageExists(url))) {
+    failures.push({ email: row.email, status: 'no page', body: url });
+    continue;
+  }
+
   // The shape the brand events endpoint actually takes: id and timestamp at the
   // top, everything else under data, with the address inside it. The id makes
   // the push idempotent for 15 minutes (EVENT_SECURITY.REPLAY_TTL_SECS), so a
@@ -148,12 +157,6 @@ for (const row of batch) {
       otherListings: row.otherListings,
     },
   };
-  const url = listingUrl(row);
-  if (!(await pageExists(url))) {
-    failures.push({ email: row.email, status: 'no page', body: url });
-    continue;
-  }
-
   try {
     const res = await fetch(`${API}/api/brands/glitr/events`, {
       method: 'POST',
@@ -172,6 +175,14 @@ for (const row of batch) {
       failures.push({ email: row.email, status: res.status, body: text.slice(0, 200) });
       continue;
     }
+    // An OK can still mean nobody will be emailed. While the brand or its series is off that is true of every
+    // address, so stop: recording them as pushed would leave those shops out for good once it is switched on.
+    const { reason } = JSON.parse(text).data ?? {};
+    if (reason === 'brand_not_active' || reason === 'no_active_series') {
+      stopped = reason === 'brand_not_active' ? 'the Glitr brand is not active' : `no series for ${EVENT} is switched on`;
+      break;
+    }
+    if (reason) skipped[reason] = (skipped[reason] ?? 0) + 1;
     done.add(row.email);
     pushed++;
     if (pushed % 25 === 0) {
@@ -190,4 +201,9 @@ if (failures.length) {
   for (const f of failures.slice(0, 5)) console.log(`  ${f.email}  ${f.status}  ${f.body}`);
   console.log('Failures are not recorded as pushed, so the next run retries them.');
 }
+for (const [reason, count] of Object.entries(skipped)) console.log(`${count} of those will not be emailed: ${reason}.`);
 console.log(`${queue.length - pushed} addresses still to go.`);
+if (stopped) {
+  console.error(`\nStopped: ${stopped}. Switch it on at ${API}/admin/brands and run this again.`);
+  process.exitCode = 1;
+}

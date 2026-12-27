@@ -168,3 +168,65 @@ describe('the Glitr claim email', () => {
     expect(keys).toEqual(['glitr-own-key']);
   });
 });
+
+describe('a claimed listing', () => {
+  const PAGE = 'https://glitr.tryklaros.com/hallmark-jewellers/x/y/shop-bis-1/';
+  let key: string;
+  let n = 0;
+  const event = async (name: string, email: string, listingUrl = PAGE) => {
+    const res = await worker.fetch(new Request('https://test.workers.dev/api/brands/glitr/events', {
+      method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event: name, id: `e-${++n}`, timestamp: new Date().toISOString(), data: { email, shopName: 'S', city: 'C', listingUrl } }),
+    }), env, createMockCtx());
+    expect(res.status, await res.clone().text()).toBe(200);
+    return (await res.json() as any).data;
+  };
+  const mail = async (email: string) => (await db.all<{ status: string }>(`SELECT status FROM email_sends WHERE contact_email = ?`, email)).map((r) => r.status);
+
+  beforeEach(async () => {
+    await admin('POST', '', BRAND);
+    await admin('PUT', '/glitr/emails/claim-your-page', { subject: DRAFT.subject, html });
+    const seq = await admin('POST', '/glitr/sequences', { name: 'Claim', event: 'shop.listing_published', steps: [{ emailKey: 'claim-your-page', delayDays: 0 }] });
+    await admin('PUT', `/glitr/sequences/${seq.body.data.id}`, { active: true });
+    await admin('PUT', '/glitr', { status: 'active' });
+    key = (await admin('POST', '/glitr/event-key')).body.data.key;
+  });
+
+  it('stops the invitation still queued for the person who claimed it', async () => {
+    expect(await event('shop.listing_published', 'shop@example.com')).toMatchObject({ status: 'prospect', enrolled: 1 });
+    expect(await event('lead.captured', 'shop@example.com')).toMatchObject({ status: 'lead' });
+    expect(await mail('shop@example.com')).toEqual(['cancelled']);
+  });
+
+  it('stops the shop address\'s invitation when the owner used another, but only once approved', async () => {
+    await event('shop.listing_published', 'shop@example.com');
+    await event('shop.listing_published', 'other@example.com', PAGE.replace('bis-1', 'bis-2'));
+    await event('lead.captured', 'owner@example.com');
+    expect(await mail('shop@example.com')).toEqual(['scheduled']);
+    await event('user.signup', 'owner@example.com');
+    expect(await mail('shop@example.com')).toEqual(['cancelled']);
+    expect(await mail('other@example.com')).toEqual(['scheduled']);
+  });
+
+  it('is not invited again', async () => {
+    await event('user.signup', 'owner@example.com');
+    expect(await event('shop.listing_published', 'owner@example.com')).toMatchObject({ enrolled: 0, reason: 'already_known' });
+    expect(await event('shop.listing_published', 'shop@example.com')).toMatchObject({ enrolled: 0, reason: 'already_claimed' });
+  });
+
+  it('counts as joined only when it was claimed after the invitation', async () => {
+    await event('shop.listing_published', 'shop@example.com');
+    await event('shop.listing_published', 'quiet@example.org', PAGE.replace('bis-1', 'bis-2'));
+    await db.run(`UPDATE email_sends SET scheduled_at = 0`);
+    expect(await processDueEmails(env, 50, { force: true })).toBe(2);
+    expect((await admin('GET', '/glitr/results')).body.data).toMatchObject({ people: 2, joined: 0 });
+    await event('user.signup', 'shop@example.com');
+    expect((await admin('GET', '/glitr/results')).body.data).toMatchObject({ people: 2, joined: 1 });
+  });
+
+  it('says why nobody was enrolled', async () => {
+    await event('shop.listing_published', 'shop@example.com');
+    expect(await event('shop.listing_published', 'shop@example.com')).toMatchObject({ enrolled: 0, reason: 'already_enrolled' });
+    expect(await event('user.signup', 'a@example.com')).toMatchObject({ enrolled: 0, reason: 'no_active_series' });
+  });
+});
