@@ -123,7 +123,11 @@ describe('the Glitr claim email', () => {
     expect(email.sender).toEqual({ name: 'Glitr', email: 'hello@tryklaros.com' });
     expect(email.subject).toBe('EXAMPLE JEWELS is listed on Glitr');
     expect(email.htmlContent).toContain('https://glitr.tryklaros.com/madhya-pradesh/jabalpur/example-jewels-bis-123/');
-    expect(email.htmlContent).toContain('Jabalpur');
+    // The copy praises the BIS hallmark, which the shop earned, and never claims
+    // Glitr selected it: every BIS-registered jeweller has a page, so a claim of
+    // selection would be false in front of 9,272 readers who cannot check it.
+    expect(email.htmlContent).toContain('BIS hallmark jewellers');
+    expect(email.htmlContent).not.toMatch(/prestigious|top choice|hand-?picked|selected/i);
 
     // The way out is on Glitr's own domain, and clodo.dev is nowhere in it.
     expect(email.htmlContent).toContain('https://mail.tryklaros.com/unsubscribe?email=owner%40examplejewels.test');
