@@ -89,14 +89,33 @@ function nameSlug(name) {
 const listingUrl = (row) =>
   `${SITE}${ROOT}/${slug(row.st) || 'india'}/${slug(row.city) || 'unknown'}/${nameSlug(row.name)}-bis-${row.id}/`;
 
-/** Refuse to tell someone a page exists unless it does. */
-async function pageExists(url) {
-  try {
-    const res = await fetch(url, { method: 'GET', redirect: 'follow' });
-    return res.ok;
-  } catch {
-    return false;
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/**
+ * Refuse to tell someone a page exists unless it does -- but a site that will
+ * not answer is not a missing page. An earlier version returned a bare false
+ * for anything that was not a 200, then 9,271 serial fetches throttled the site
+ * and it reported 8,308 shops as having no page. Every one of them was live.
+ *
+ * So: only 404 and 410 mean missing. Throttling, a 5xx or a dropped connection
+ * mean unknown, are retried with backoff, and if they stay unknown the shop is
+ * left in the queue for the next run rather than counted as anything.
+ */
+const PAGE_RETRIES = Number(flag('page-retries', '3'));
+async function checkPage(url) {
+  let why = '';
+  for (let attempt = 0; attempt <= PAGE_RETRIES; attempt++) {
+    if (attempt) await sleep(500 * 2 ** (attempt - 1));
+    try {
+      const res = await fetch(url, { method: 'GET', redirect: 'follow' });
+      if (res.ok) return { state: 'live' };
+      if (res.status === 404 || res.status === 410) return { state: 'missing', why: `HTTP ${res.status}` };
+      why = `HTTP ${res.status}`;
+    } catch (err) {
+      why = String(err).slice(0, 80);
+    }
   }
+  return { state: 'unknown', why };
 }
 /** One entry per address: the listing to name, and how many others it covers. */
 const byEmail = new Map();
@@ -120,7 +139,11 @@ if (!apply) {
   for (const r of batch.slice(0, 3)) {
     const url = listingUrl(r);
     console.log(`  ${r.name} (${r.city}) +${r.otherListings}`);
-    console.log(`    ${url}  ${(await pageExists(url)) ? 'page is live' : 'NO PAGE — would be skipped'}`);
+    const seen = await checkPage(url);
+    const verdict = seen.state === 'live' ? 'page is live'
+      : seen.state === 'missing' ? `NO PAGE (${seen.why}) — would be skipped`
+      : `COULD NOT TELL (${seen.why}) — would be left for the next run`;
+    console.log(`    ${url}  ${verdict}`);
   }
   process.exit(0);
 }
@@ -131,12 +154,30 @@ let stopped = '';
 const skipped = {};
 const failures = [];
 
+// A site that has started refusing us says nothing about the next 8,000 shops,
+// so stop asking it: grinding on turns one bad minute into a worthless run.
+const UNKNOWN_RUN_LIMIT = Number(flag('unknown-limit', '10'));
+let unknownRun = 0;
+let unreachable = 0;
+
 for (const row of batch) {
   const url = listingUrl(row);
-  if (!(await pageExists(url))) {
-    failures.push({ email: row.email, status: 'no page', body: url });
+  const seen = await checkPage(url);
+  if (seen.state === 'missing') {
+    unknownRun = 0;
+    failures.push({ email: row.email, status: 'no page', body: `${seen.why} ${url}` });
     continue;
   }
+  if (seen.state === 'unknown') {
+    unreachable++;
+    failures.push({ email: row.email, status: 'could not tell', body: `${seen.why} ${url}` });
+    if (++unknownRun >= UNKNOWN_RUN_LIMIT) {
+      stopped = `${SITE} stopped answering (${seen.why}) -- ${unknownRun} in a row, so the rest were not asked`;
+      break;
+    }
+    continue;
+  }
+  unknownRun = 0;
 
   // The shape the brand events endpoint actually takes: id and timestamp at the
   // top, everything else under data, with the address inside it. The id makes
@@ -197,13 +238,18 @@ for (const row of batch) {
 writeFileSync(donePath, JSON.stringify([...done]));
 console.log(`\nPushed ${pushed}. Record kept in ${donePath}.`);
 if (failures.length) {
-  console.log(`${failures.length} failed. First five:`);
+  const missing = failures.filter((f) => f.status === 'no page').length;
+  console.log(`${failures.length} failed: ${missing} have no page, ${unreachable} could not be checked, ${failures.length - missing - unreachable} other. First five:`);
   for (const f of failures.slice(0, 5)) console.log(`  ${f.email}  ${f.status}  ${f.body}`);
   console.log('Failures are not recorded as pushed, so the next run retries them.');
+  if (unreachable) console.log(`The ${unreachable} unchecked say nothing about those shops: ${SITE} would not answer. Run again when it is quiet.`);
 }
 for (const [reason, count] of Object.entries(skipped)) console.log(`${count} of those will not be emailed: ${reason}.`);
 console.log(`${queue.length - pushed} addresses still to go.`);
 if (stopped) {
-  console.error(`\nStopped: ${stopped}. Switch it on at ${API}/admin/brands and run this again.`);
+  const hint = stopped.includes('stopped answering')
+    ? 'Nothing is wrong with the list: run this again when the site is answering.'
+    : `Switch it on at ${API}/admin/brands and run this again.`;
+  console.error(`\nStopped: ${stopped}. ${hint}`);
   process.exitCode = 1;
 }

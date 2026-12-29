@@ -19,17 +19,19 @@ let base: string;
 let dir: string;
 let events: any[];
 let answer: Record<string, unknown>;
+let pageStatus: (url: string) => number;
 
 beforeEach(async () => {
   events = [];
   answer = { status: 'prospect', enrolled: 1 };
+  pageStatus = (url) => (url.includes('bis-2') ? 404 : 200);
   dir = mkdtempSync(join(tmpdir(), 'glitr-push-'));
   writeFileSync(join(dir, 'clean.json'), JSON.stringify(ROWS));
   server = createServer((req, res) => {
     let body = '';
     req.on('data', (chunk) => { body += chunk; });
     req.on('end', () => {
-      if (req.method === 'GET') { res.statusCode = req.url!.includes('bis-2') ? 404 : 200; res.end(); return; }
+      if (req.method === 'GET') { res.statusCode = pageStatus(req.url!); res.end(); return; }
       events.push(JSON.parse(body));
       res.end(JSON.stringify({ ok: true, data: answer }));
     });
@@ -39,8 +41,8 @@ beforeEach(async () => {
 });
 afterEach(() => { server.close(); rmSync(dir, { recursive: true, force: true }); });
 
-const run = () => new Promise<{ code: number; out: string }>((done) => {
-  execFile(process.execPath, [SCRIPT, '--file', join(dir, 'clean.json'), '--apply'],
+const run = (...extra: string[]) => new Promise<{ code: number; out: string }>((done) => {
+  execFile(process.execPath, [SCRIPT, '--file', join(dir, 'clean.json'), '--apply', ...extra],
     { env: { ...process.env, GLITR_EVENT_KEY: 'k', GLITR_API: base, GLITR_SITE: base } },
     (err, stdout, stderr) => done({ code: err ? Number(err.code) : 0, out: stdout + stderr }));
 });
@@ -72,4 +74,38 @@ it('moves past someone the worker will not email', async () => {
   const result = await run();
   expect(result.out).toContain('2 of those will not be emailed: already_claimed.');
   expect(record()).toEqual(['a@example.com', 'c@example.com']);
+});
+
+// A site that will not answer is not a shop without a page. Returning a bare
+// false for both once reported 8,308 live listings as missing, so these two
+// pin the difference down.
+it('leaves a shop alone when the site will not say, and stops rather than guess', async () => {
+  pageStatus = () => 429;
+  const run1 = await run('--page-retries', '0', '--unknown-limit', '2');
+
+  // Nothing is pushed, nothing is recorded, and the run says why it gave up.
+  expect(events).toEqual([]);
+  expect(record()).toEqual([]);
+  expect(run1.out).toContain('could not be checked');
+  expect(run1.out).toMatch(/stopped answering \(HTTP 429\)/);
+  expect(run1.out).toContain('Nothing is wrong with the list');
+  // The summary names both kinds; what matters is that none was called missing.
+  expect(run1.out).toContain('0 have no page');
+  expect(run1.code).toBe(1);
+
+  // Once it answers again, the same shops go through: none was written off.
+  pageStatus = () => 200;
+  const run2 = await run('--page-retries', '0', '--unknown-limit', '2');
+  expect(run2.code, run2.out).toBe(0);
+  expect(events.map((e) => e.data.email)).toEqual(['a@example.com', 'b@example.com', 'c@example.com']);
+});
+
+it('retries a wobble and pushes the shop anyway', async () => {
+  let hits = 0;
+  pageStatus = (url) => (url.includes('bis-1') && ++hits <= 2 ? 503 : 200);
+  const res = await run();
+  expect(res.code, res.out).toBe(0);
+  expect(hits).toBeGreaterThan(2);
+  expect(events.map((e) => e.data.email)).toContain('a@example.com');
+  expect(res.out).not.toContain('could not be checked');
 });
