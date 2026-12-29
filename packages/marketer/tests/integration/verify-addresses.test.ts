@@ -87,10 +87,23 @@ it('never calls a mailbox dead because the server refused us', async () => {
 it('does not record anything when the server hangs up, so the next run retries', async () => {
   writeList(['a@shop.test', 'b@shop.test']);
   rcptReply = () => null;                       // drop the connection, as Yahoo does
-  const res = await run();
+  const res = await run('--session-retries', '0');
   expect(res.code, res.out).toBe(0);
   expect(verified()).toEqual({});
   expect(res.out).toContain('left for next time');
+});
+
+// One failed handshake wrote off 6,510 Gmail addresses on the first real run.
+it('tries a host again rather than writing off everyone on it', async () => {
+  writeList(['a@shop.test', 'b@shop.test']);
+  let sessions = 0;
+  const original = rcptReply;
+  rcptReply = (addr) => (++sessions === 1 ? null : original(addr));
+  const res = await run('--session-retries', '2', '--retry-wait', '0');
+  expect(res.code, res.out).toBe(0);
+  expect(res.out).toContain('trying again (1/2)');
+  // Both addresses still got an answer, despite the first session dying.
+  expect(Object.keys(verified()).sort()).toEqual(['a@shop.test', 'b@shop.test']);
 });
 
 it('picks up where it left off and does not ask twice', async () => {

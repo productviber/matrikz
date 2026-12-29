@@ -46,6 +46,8 @@ const PAUSE_MS = Number(flag('pause', '1500'));
 const LIMIT = Number(flag('limit', '0'));            // 0 = everything left
 const PORT = Number(flag('port', '25'));
 const UNKNOWN_RUN_LIMIT = Number(flag('unknown-limit', '15'));
+const SESSION_RETRIES = Number(flag('session-retries', '3'));
+const RETRY_WAIT_MS = Number(flag('retry-wait', '15')) * 1000;
 
 const rows = JSON.parse(readFileSync(path, 'utf8'));
 const outPath = flag('out', join(dirname(path), 'verified.json'));
@@ -162,12 +164,18 @@ let stopped = '';
 
 outer:
 for (const [domain, list] of todo) {
+  let failedDomain = false;
   const host = await mxFor(domain);
   if (!host) { for (const email of list) { seen[email] = 'unknown'; tally.unknown++; } continue; }
 
   for (let at = 0; at < list.length; at += PER_SESSION) {
     const slice = list.slice(at, at + PER_SESSION);
     let smtp;
+    let attempt = 0;
+    // A handshake that fails once is usually the far side pacing us, not a
+    // refusal. Abandoning the domain on the first one wrote off 6,510 Gmail
+    // addresses on the first real run, so try again before giving up.
+    while (true) {
     try {
       smtp = session(host);
       await smtp.read();                       // greeting
@@ -194,13 +202,23 @@ for (const [domain, list] of todo) {
         await sleep(PAUSE_MS);
       }
       smtp.close();
+      break;
     } catch (err) {
       // The host would not talk to us. That says nothing about these mailboxes,
       // so they stay unrecorded and the next run tries them again.
       try { smtp?.close(); } catch { /* already gone */ }
-      console.log(`  ${domain}: ${String(err.message ?? err).slice(0, 70)} -- left for next time`);
+      const why = String(err.message ?? err).slice(0, 70);
+      if (++attempt <= SESSION_RETRIES) {
+        console.log(`  ${domain}: ${why} -- waiting ${(attempt * RETRY_WAIT_MS) / 1000}s and trying again (${attempt}/${SESSION_RETRIES})`);
+        await sleep(attempt * RETRY_WAIT_MS);
+        continue;
+      }
+      console.log(`  ${domain}: ${why} -- left for next time after ${attempt} tries`);
+      failedDomain = true;
       break;
     }
+    }
+    if (failedDomain) break;
   }
 }
 
