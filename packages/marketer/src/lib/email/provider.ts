@@ -34,6 +34,35 @@ export interface ProviderSendResult {
 }
 
 /**
+ * Wrap rendered copy in a real HTML document.
+ *
+ * Templates are fragments — a run of `<p>` and `<div>` elements with no
+ * `<html>`, `<head>` or `<body>`. Mail clients cope with that, but Brevo
+ * injects its open-tracking pixel immediately before `</body>`, and a fragment
+ * has none: every email we have ever sent went out untrackable for opens.
+ * Clicks were unaffected, because those are href rewrites, which is why the
+ * history shows clicks with no opens rather than silence on both.
+ *
+ * The wrapper also carries the charset and viewport that fragments lacked, so
+ * the rupee sign and em dashes stop depending on the client guessing UTF-8.
+ *
+ * Copy that already supplies its own document is passed through untouched.
+ */
+export function asEmailDocument(html: string): string {
+  if (/<html[\s>]/i.test(html)) return html;
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+</head>
+<body>
+${html}
+</body>
+</html>`;
+}
+
+/**
  * Provider adapter for transactional email transport.
  * Keeps HTTP details out of orchestration/service layers.
  */
@@ -53,12 +82,15 @@ export async function sendWithProvider(
     );
   }
 
+  // Both providers want a whole document, not the fragment the templates hold.
+  const body = asEmailDocument(html);
+
   if (provider === 'brevo') {
-    return sendViaBrevo(env, to, subject, html, apiKey, options);
+    return sendViaBrevo(env, to, subject, body, apiKey, options);
   }
 
   if (provider === 'sendgrid') {
-    return sendViaSendGrid(env, to, subject, html, apiKey, options);
+    return sendViaSendGrid(env, to, subject, body, apiKey, options);
   }
 
   return { messageId: null };
