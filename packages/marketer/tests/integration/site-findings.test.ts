@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleProspectEnriched } from '../../src/events/outbound-events';
 import { processDueEmails } from '../../src/lib/email';
-import { siteFindingsValues } from '../../src/lib/email/site-findings';
+import { SITE_FINDINGS_HTML, siteFindingsValues } from '../../src/lib/email/site-findings';
 import { createRealDb, type RealDb } from '../real-db';
 
 const TO = 'hello@acme.example';
@@ -78,9 +78,10 @@ describe('site findings email', () => {
     expect(email.to).toEqual([{ email: TO }]);
     expect(email.subject).toBe('Acme & Sons: your home page has no description for Google');
     const text = email.htmlContent.replace(/\s+/g, ' ');
-    expect(text).toContain("<p>Hi there,</p> <p>I'm Robin from Clodo.");
-    expect(text).toContain('I ran acme.example through it, and three things stood out:');
-    expect(text.match(/<li>/g)).toHaveLength(3);
+    expect(text).toContain("<p>Hi there,</p><p>Have you noticed what Google shows under your link? Your home page has no description, so Google picks its own text.</p> <p>I'm Robin from Clodo.");
+    expect(text).toContain('I ran acme.example through it, and that stood out most. Two more things came up:');
+    expect(text.match(/<li>/g)).toHaveLength(2);
+    expect(text.match(/no description/g)).toHaveLength(1);
     expect(text).toContain('only “Acme &lt;b&gt;&amp; Sons&lt;/b&gt;”');
     expect(text).toContain('steps to fix them?');
     expect(text).toContain(`Robin from Clodo<br>${ADDRESS}`);
@@ -89,6 +90,15 @@ describe('site findings email', () => {
     expect(text).not.toMatch(/\{\{|undefined|null/);
     expect(email.headers['List-Unsubscribe']).toContain('/unsubscribe');
     expect((await sends()).map((send) => send.status)).toEqual(['sent']);
+  });
+
+  it('says a single finding once, in the first line', async () => {
+    await switchOn();
+    await enrich({ siteFindings: [{ id: 'no_share_picture' }] });
+    const [email] = await deliver();
+    expect(email.htmlContent).toContain('it can show up without a picture?</p>');
+    expect(email.htmlContent).toContain('and that is the one thing that stood out.</p>');
+    expect(email.htmlContent).not.toContain('can look bare');
   });
 
   it('reads well with one finding and a known name', async () => {
@@ -174,6 +184,37 @@ describe('site findings values', () => {
   it('uses the web address when there is no usable name', () => {
     for (const companyName of [null, '  ', 'A very long name that is really a sentence about them']) {
       expect(siteFindingsValues({ ...context, companyName }, sender)).toMatchObject({ values: { companyName: 'acme.example' } });
+    }
+  });
+
+  const read = (siteFindings: unknown) => {
+    const result = siteFindingsValues({ ...context, siteFindings }, sender);
+    if ('problem' in result) throw new Error(result.problem);
+    return result.values as Record<string, string>;
+  };
+
+  it.each([
+    ['no_description', 'Have you noticed what Google shows under your link?'],
+    ['no_share_picture', 'Did you know that when someone shares your link'],
+    ['no_share_preview', 'without a picture or description?'],
+    ['title_only_name', 'Instead of only “Acme &amp; Sons” as your page title'],
+    ['empty_without_scripts', 'I noticed something unusual:'],
+  ])('opens with the main finding: %s', (id, line) => {
+    expect(read([{ id, title: 'Acme & Sons' }]).opening).toContain(line);
+    // Second place is not the first line, so it is listed in the plain wording.
+    const second = read([{ id: 'no_h1' }, { id, title: 'Acme & Sons' }]);
+    expect(second.opening).toBe('<p>Hi there,</p>');
+    expect(second.whatWeFound).toContain('two things stood out:</p><ol>');
+  });
+
+  it('never leaves a value empty, because an empty one stops the email', () => {
+    const keys = [...SITE_FINDINGS_HTML.matchAll(/\{\{(\w+)\}\}/g)].map(([, key]) => key)
+      .filter((key) => key !== 'unsubscribe');
+    const ids = ['noindex', 'empty_without_scripts', 'no_description', 'no_h1', 'title_says_home', 'title_only_name',
+      'no_share_preview', 'no_share_picture', 'no_canonical', 'no_structured_data'];
+    for (const id of ids) {
+      const values = read([{ id, title: 'Home' }]);
+      for (const key of keys) expect(values[key]?.trim(), `${id}: ${key}`).toBeTruthy();
     }
   });
 

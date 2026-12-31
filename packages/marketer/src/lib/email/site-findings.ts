@@ -29,6 +29,8 @@ interface Wording {
   /** Follows the company name in the subject line. */
   subject: string;
   text: (title: string) => string;
+  /** First line of the email when this is the main finding. It says all that `text` does. */
+  opener?: (title: string) => string;
   needsTitle?: boolean;
 }
 
@@ -40,10 +42,12 @@ const WORDING = new Map<string, Wording>(Object.entries({
   empty_without_scripts: {
     subject: 'your home page looks almost empty to some crawlers',
     text: () => 'The home page has almost no text until its scripts run, and some search and AI crawlers do not run them.',
+    opener: () => 'I noticed something unusual: your home page has almost no text until its scripts run, and some search and AI crawlers do not run them.',
   },
   no_description: {
     subject: 'your home page has no description for Google',
     text: () => 'The home page has no description, so Google picks its own text to show under your link.',
+    opener: () => 'Have you noticed what Google shows under your link? Your home page has no description, so Google picks its own text.',
   },
   no_h1: {
     subject: 'your home page has no main heading',
@@ -57,15 +61,18 @@ const WORDING = new Map<string, Wording>(Object.entries({
   title_only_name: {
     subject: 'your page title is only your name',
     text: (title) => `The page title is only “${title}”. Google can show this title in its results, so it could also say what you do.`,
+    opener: (title) => `Instead of only “${title}” as your page title, try “${title}” plus a few words on what you do. Google can show that title in its results.`,
     needsTitle: true,
   },
   no_share_preview: {
     subject: 'no preview when your link is shared',
     text: () => 'No picture or description is set for shared links, so the preview on LinkedIn or WhatsApp can look bare.',
+    opener: () => 'Did you know that when someone shares your link on LinkedIn or WhatsApp, it can show up without a picture or description?',
   },
   no_share_picture: {
     subject: 'no picture when your link is shared',
     text: () => 'No picture is set for shared links, so the preview on LinkedIn or WhatsApp can look bare.',
+    opener: () => 'Did you know that when someone shares your link on LinkedIn or WhatsApp, it can show up without a picture?',
   },
   no_canonical: {
     subject: 'one small search fix for your home page',
@@ -79,9 +86,9 @@ const WORDING = new Map<string, Wording>(Object.entries({
 
 export const SITE_FINDINGS_HTML = `
     <div style="font-family: sans-serif;">
-      <p>{{greeting}},</p>
-      <p>I'm {{senderName}}. We make a tool that checks how easily people can find a website through search. I ran {{domain}} through it, and {{findingCount}} stood out:</p>
-      {{findingList}}
+      {{opening}}
+      <p>I'm {{senderName}}. We make a tool that checks how easily people can find a website through search.</p>
+      {{whatWeFound}}
       <p>You can see <a href="{{auditPageUrl}}">the full report for {{domain}}</a>.</p>
       <p>Want me to send you the exact steps to fix {{itOrThem}}? Just reply. If someone else looks after the website, feel free to pass this on.</p>
       <p>{{senderName}}<br>{{postalAddress}}</p>
@@ -104,6 +111,23 @@ export function usableFindings(value: unknown): SiteFinding[] {
     return wording !== undefined && (!wording.needsTitle || tidy(finding.title) !== '');
   });
   return usable.slice(0, MAX_FINDINGS);
+}
+
+const COUNTS = ['one', 'two', 'three'];
+const things = (count: number, more = '') => `${COUNTS[count - 1]} ${more}${count === 1 ? 'thing' : 'things'}`;
+const capitalised = (text: string) => text[0].toUpperCase() + text.slice(1);
+
+/** Findings as HTML. The lines are already escaped. */
+const listed = (lines: string[]) =>
+  (lines.length === 1 ? `<p>${lines[0]}</p>` : `<ol>${lines.map((line) => `<li>${line}</li>`).join('')}</ol>`);
+
+/** The part after "we make a tool". A finding used as the first line is not said twice. */
+function whatWeFound(domain: string, lines: string[], opened: boolean): string {
+  const ran = `I ran ${domain} through it, and`;
+  if (!opened) return `<p>${ran} ${things(lines.length)} stood out:</p>${listed(lines)}`;
+  const rest = lines.slice(1);
+  if (rest.length === 0) return `<p>${ran} that is the one thing that stood out.</p>`;
+  return `<p>${ran} that stood out most. ${capitalised(things(rest.length, 'more '))} came up:</p>${listed(rest)}`;
 }
 
 export interface SiteFindingsSender {
@@ -139,20 +163,27 @@ export function siteFindingsValues(
 
   const name = tidy(context.companyName);
   const firstName = tidy(context.contactName).split(' ')[0];
-  const lines = findings.map(({ id, title }) => {
+  const shownTitle = (title?: string) => {
     const text = tidy(title);
-    const shown = text.length > MAX_TITLE_CHARS ? `${text.slice(0, MAX_TITLE_CHARS).trim()}…` : text;
-    return escapeHtml(WORDING.get(id)!.text(shown));
-  });
+    return text.length > MAX_TITLE_CHARS ? `${text.slice(0, MAX_TITLE_CHARS).trim()}…` : text;
+  };
+  const lines = findings.map(({ id, title }) => escapeHtml(WORDING.get(id)!.text(shownTitle(title))));
+  const main = WORDING.get(findings[0].id)!;
+  const opener = main.opener?.(shownTitle(findings[0].title));
+  const greeting = firstName ? `Hi ${escapeHtml(firstName)}` : 'Hi there';
 
   return {
     values: {
       domain,
       companyName: name && name.length <= MAX_NAME_CHARS ? name : domain,
-      mainFinding: WORDING.get(findings[0].id)!.subject,
-      greeting: firstName ? `Hi ${escapeHtml(firstName)}` : 'Hi there',
-      findingCount: ['one thing', 'two things', 'three things'][findings.length - 1],
-      findingList: lines.length === 1 ? `<p>${lines[0]}</p>` : `<ol>${lines.map((line) => `<li>${line}</li>`).join('')}</ol>`,
+      mainFinding: main.subject,
+      // Neither is ever empty: an email with an empty value is not sent.
+      opening: `<p>${greeting},</p>${opener ? `<p>${escapeHtml(opener)}</p>` : ''}`,
+      whatWeFound: whatWeFound(domain, lines, opener !== undefined),
+      // For wording edited on the brands page. These always cover every finding.
+      greeting,
+      findingCount: things(findings.length),
+      findingList: listed(lines),
       itOrThem: findings.length === 1 ? 'it' : 'them',
       senderName: escapeHtml(senderName),
       postalAddress: escapeHtml(postalAddress),
