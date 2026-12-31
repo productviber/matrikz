@@ -70,7 +70,10 @@ async function deliver(sends: Send[]): Promise<Map<string, any>> {
 describe('emails Visibility sends', () => {
   it('match the recorded copy', async () => {
     await db.run('UPDATE email_sequences SET is_active = 1');
-    const triggers = await db.all<{ trigger_event: string }>('SELECT DISTINCT trigger_event FROM email_sequences ORDER BY id');
+    const triggers = await db.all<{ trigger_event: string }>(
+      // The site-findings email depends on what was found, and has its own test.
+      `SELECT DISTINCT trigger_event FROM email_sequences WHERE trigger_event != 'outbound.site_findings' ORDER BY id`,
+    );
     const env = db.env();
     for (const { trigger_event } of triggers) {
       await enrollInSequences(env, CONTACT, trigger_event, CONTEXT);

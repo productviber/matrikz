@@ -38,6 +38,8 @@ export interface Env {
   // Vars
   FROM_EMAIL: string;
   FROM_NAME: string;
+  /** Shown in cold email that names a finding. Without it that email is not sent. */
+  POSTAL_ADDRESS?: string;
   ADMIN_TOKEN: string;
   /** Optional rollover admin token (accept during rotation window) */
   ADMIN_TOKEN_ROLLOVER?: string;
@@ -401,6 +403,8 @@ export interface OutboundProspectEnrichedData {
     cta?: string;
   };
   batchId?: string;
+  /** Up to three things worth telling the owner about their home page. See email/site-findings.ts. */
+  siteFindings?: Array<{ id: string; title?: string }>;
 }
 
 // ─── D1 Row Types — Marketing DB ────────────────────────────────────────────

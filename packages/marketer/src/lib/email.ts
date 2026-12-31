@@ -38,6 +38,7 @@ import { interpolate, renderTemplate } from './email/renderer';
 import { brandPlaceholders, cleanSubject, composeBrandEmail } from './email/brand-email';
 import { sendWithProvider } from './email/provider';
 import { getBrandContact } from './brand-contacts';
+import { SITE_FINDINGS_TEMPLATE, siteFindingsValues } from './email/site-findings';
 import { coldSendCountKey, DEFAULT_BRAND, isDefaultBrand, listActiveBrands, type Brand } from './brands';
 import { emitTelemetryEvent } from './telemetry';
 import {
@@ -650,6 +651,26 @@ async function processDueEmailsForBrand(
         return false;
       }
 
+      if (brand.isDefault && send.template_key === SITE_FINDINGS_TEMPLATE) {
+        const result = siteFindingsValues(baseContext, {
+          senderName: brand.sender?.name,
+          postalAddress: env.POSTAL_ADDRESS,
+          now: currentTime,
+        });
+        if ('problem' in result) {
+          console.warn(`[Email] Not sending ${send.id} (${send.template_key}): ${result.problem}`);
+          await execute(
+            env.DB,
+            `UPDATE email_sends SET status = '${EMAIL_STATUS.CANCELLED}', error = ? WHERE id = ?`,
+            [result.problem, send.id],
+          );
+          return false;
+        }
+        baseContext = { ...baseContext, ...result.values };
+        // Its own subject has placeholders too, and those are filled in for an edited one.
+        send.edited_subject ??= send.subject;
+      }
+
       // Keep campaign slug in context so outbound analytics and AI personalization
       // can attribute generated copy back to the active experiment.
       baseContext = {
@@ -832,8 +853,10 @@ async function processDueEmailsForBrand(
           await recordDomainSend(env.KV_MARKETING, domain, now());
         }
 
-        // Push, WhatsApp and contact forms are worded for Visibility.
-        const prospectDomain = brand.isDefault ? String(context.domain ?? domain ?? '') : '';
+        // Push, WhatsApp and contact forms are worded for Visibility. The site-findings
+        // email promises no follow-up, so nothing goes along with it.
+        const alone = !brand.isDefault || send.template_key === SITE_FINDINGS_TEMPLATE;
+        const prospectDomain = alone ? '' : String(context.domain ?? domain ?? '');
         if (prospectDomain) {
           try {
             const secondaryChannels = await executeSecondaryChannels(

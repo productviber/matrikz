@@ -54,6 +54,8 @@ crons = ["*/5 * * * *"]
 EMAIL_PROVIDER = "brevo"
 FROM_EMAIL = "product@clodo.dev"
 FROM_NAME = "Alex from Clodo"
+# Postal address shown in the site-findings cold email. While empty, that email is not sent.
+POSTAL_ADDRESS = "Tamyla Trading Ventures LLP (LLPIN ACN-2825, registered with limited liability), 21/22 Olympia Cyberspace, Alandur Road 2nd Street, Arulayammanpettai, Guindy Industrial Estate, Chennai 600032, India"
 ENVIRONMENT = "production"
 ALLOWED_ORIGIN = "https://visibility.clodo.dev"
 PAYOUT_PROVIDER = "stub"
