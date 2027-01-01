@@ -203,6 +203,21 @@ export async function ensureBrandAccess(request: Request, env: Env): Promise<Acc
   return allow('brand');
 }
 
+/**
+ * Who may post to a webhook endpoint. Header only, on purpose.
+ *
+ * Brevo can send one: a webhook registered with auth {type: bearer, token}
+ * carries it as an Authorization header, which getBearerToken reads. Verified
+ * against the API — Brevo accepts that config and stores it. A webhook
+ * registered without it gets 401 here, which is what had happened; the fix is to
+ * register it with auth, not to accept the token somewhere weaker.
+ *
+ * So no ?token= fallback. It would put a shared secret in the sender's
+ * dashboard and in every log along the way, and buy nothing Brevo cannot
+ * already do. Note what this token is the whole of: Brevo signs nothing, and
+ * verifyWebhookSignature lets an unsigned payload through by design when a
+ * token is configured.
+ */
 export function ensureWebhookAccess(request: Request, env: Env): AccessDecision {
   const candidates = parseTokenCandidates(env.WEBHOOK_TOKEN, env.WEBHOOK_TOKEN_ROLLOVER);
   // Backward compatible mode: if no webhook token is configured, keep endpoint open.

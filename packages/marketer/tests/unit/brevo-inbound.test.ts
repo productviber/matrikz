@@ -271,10 +271,9 @@ describe('handleBrevoInbound — reply detection', () => {
         const variantsRaw = await env.KV_MARKETING.get('ab:variants:cold-outreach-step1');
         expect(variantsRaw).not.toBeNull();
         const variants = JSON.parse(variantsRaw!);
-        // Subject variant at idx 2 should have base (1) + reply bonus (10) = 11
-        expect(variants['subject:cold-outreach-step1'][2]).toBe(11);
-        // Body variant at idx 1 should have base (1) + reply bonus (10) = 11
-        expect(variants['body:cold-outreach-step1'][1]).toBe(11);
+        // A reply scores 10 against the subject and body that earned it.
+        expect(variants['subject:cold-outreach-step1:score'][2]).toBe(10);
+        expect(variants['body:cold-outreach-step1:score'][1]).toBe(10);
     });
 
     it('handles reply A/B tracking when no ab:send data exists', async () => {

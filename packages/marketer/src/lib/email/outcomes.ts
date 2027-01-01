@@ -10,6 +10,7 @@
 import type { Env } from '../../types';
 import { EMAIL_CONFIG, EMAIL_STATUS } from '../../constants';
 import { execute, queryOne } from '../db';
+import { DEFAULT_BRAND, emailApiKeyFor } from '../brands';
 
 /** The first time each thing happened is kept, so the same report can arrive twice. */
 const SET = {
@@ -32,6 +33,17 @@ export interface OutcomeReport {
   at: number;
 }
 
+/**
+ * What to set on an email that something was reported about. Whatever we had
+ * noted, the report proves that it left. Without this, one that went out just
+ * before we lost touch still reads as waiting, and would be sent again.
+ *
+ * `row` is what the table is called in the statement, with its dot, or nothing.
+ */
+export const itLeft = (row: string, reportedAt: string) => `status = '${EMAIL_STATUS.SENT}',
+              error = CASE WHEN ${row}status = '${EMAIL_STATUS.SENT}' THEN ${row}error END,
+              sent_at = COALESCE(${row}sent_at, ${reportedAt})`;
+
 /** Note an outcome on the emails it is about. Returns how many were found. */
 export async function recordOutcomes(db: Env['DB'], outcome: Outcome, reports: OutcomeReport[]): Promise<number> {
   // The earliest report for each email. The address is part of the match, so that a
@@ -53,7 +65,7 @@ export async function recordOutcomes(db: Env['DB'], outcome: Outcome, reports: O
     if (rows.length === 0) continue;
     const result = await execute(
       db,
-      `UPDATE email_sends AS es SET ${SET[outcome]}
+      `UPDATE email_sends AS es SET ${SET[outcome]}, ${itLeft('es.', 'report.at')}
          FROM (SELECT value ->> 0 AS id, value ->> 1 AS email, value ->> 2 AS at FROM json_each(?)) AS report
         WHERE es.${column} = report.id AND lower(es.contact_email) = report.email`,
       [JSON.stringify(rows)],
@@ -108,9 +120,17 @@ export interface PastOutcomesPage {
 /**
  * Read one page of Brevo's log into email_sends, newest first. The cursor is
  * "<last day of the range>.<log>.<offset>".
+ *
+ * `brand` says whose Brevo account to read. A brand that sends on its own key
+ * has its own account, and its sends appear in no other account's log, so
+ * reading with the shared key would report that nothing bounced when plenty
+ * had. The sends this records against are matched by message id and address,
+ * which are unique across accounts, so a page read for one brand cannot be
+ * attributed to another's email.
  */
-export async function loadPastOutcomes(env: Env, cursor: string | null): Promise<PastOutcomesPage> {
-  if ((env.EMAIL_PROVIDER ?? EMAIL_CONFIG.DEFAULT_PROVIDER) !== 'brevo' || !env.EMAIL_API_KEY) {
+export async function loadPastOutcomes(env: Env, cursor: string | null, brand = DEFAULT_BRAND): Promise<PastOutcomesPage> {
+  const apiKey = emailApiKeyFor(env, brand);
+  if ((env.EMAIL_PROVIDER ?? EMAIL_CONFIG.DEFAULT_PROVIDER) !== 'brevo' || !apiKey) {
     throw new PastOutcomesError('Past results can only be loaded when emails are sent with Brevo');
   }
   const position = /^(\d{4}-\d{2}-\d{2})\.([0-6])\.(\d{1,7})$/.exec(cursor ?? `${dayOf(Date.now())}.0.0`);
@@ -119,9 +139,14 @@ export async function loadPastOutcomes(env: Env, cursor: string | null): Promise
   const log = Number(position[2]);
   const offset = Number(position[3]);
 
+  // How far back to read: this brand's first send, not the whole table's. A new
+  // brand would otherwise be read back through years of another's history.
   const oldest = await queryOne<{ at: number | null }>(
     env.DB,
-    `SELECT MIN(sent_at) AS at FROM email_sends WHERE status = '${EMAIL_STATUS.SENT}'`,
+    `SELECT MIN(es.sent_at) AS at FROM email_sends es
+     JOIN email_sequences seq ON es.sequence_id = seq.id
+     WHERE es.status = '${EMAIL_STATUS.SENT}' AND seq.brand = ?`,
+    [brand],
   );
   if (!oldest?.at) return { cursor: null, readBackTo: endDate, found: 0 };
   const firstDay = dayOf(oldest.at * 1000);
@@ -129,7 +154,7 @@ export async function loadPastOutcomes(env: Env, cursor: string | null): Promise
   if (startDate > endDate) return { cursor: null, readBackTo: endDate, found: 0 };
 
   const [event, outcome] = LOGS[log];
-  const entries = await readBrevoLog(env.EMAIL_API_KEY, { event, startDate, endDate, offset });
+  const entries = await readBrevoLog(apiKey, { event, startDate, endDate, offset });
   const reportsFrom = (some: BrevoLogEntry[]) => some.flatMap((entry) => {
     const at = Math.floor(Date.parse(entry.date) / 1000);
     if (!Number.isFinite(at) || !entry.email) return [];

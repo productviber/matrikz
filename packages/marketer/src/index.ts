@@ -37,6 +37,7 @@
  *   GET  /api/admin/emails/sequences    — Admin: list email sequences
  *   GET  /api/admin/emails/sends        — Admin: list email send history
  *   POST /api/admin/emails/process      — Admin: trigger email processing
+ *   GET  /api/admin/do-not-email        — Admin: the do-not-email list, also POST to add and POST …/remove
  *   GET  /api/admin/contacts            — Admin: list CRM contacts
  *   GET  /api/admin/notifications       — Admin: notification log
  *   GET  /api/admin/shares              — Admin: list share leads
@@ -182,9 +183,11 @@ import {
   handleGovernanceExecutionSlo,
   handleBrandsAdmin,
   handleBrandsScreen,
+  handleDoNotEmail,
 } from './routes/admin';
 import { handleBrandEvent } from './events/brand-events';
-import { handleGdprExport, handleGdprDelete, handleUnsubscribe, handleUnsubscribePage } from './routes/gdpr';
+import { handleGdprExport, handleGdprDelete, handleUnsubscribe, handleUnsubscribeHostLanding, handleUnsubscribePage } from './routes/gdpr';
+import { isUnsubscribeHost } from './lib/brands';
 import { handleBrevoWebhook, handleBrevoInbound } from './routes/webhooks';
 import { handleSkripOutcomeWebhook } from './routes/webhooks-skrip';
 import { handleFcmDirectWebhook, handleMetaWhatsappDirectWebhook } from './routes/webhooks-direct';
@@ -491,6 +494,9 @@ export default {
       if (method === 'POST' && path === '/api/admin/emails/history/copy') {
         return handleCopyEmailHistory(request, env);
       }
+      if (path === '/api/admin/do-not-email' || path === '/api/admin/do-not-email/remove') {
+        return handleDoNotEmail(request, env);
+      }
       // A page to open in a browser. It holds no data and asks for the admin key itself.
       if (method === 'GET' && path === '/admin/brands') {
         return handleBrandsScreen();
@@ -765,6 +771,14 @@ export default {
       }
       if (method === 'DELETE' && path === '/api/channels/telegram/unsubscribe') {
         return handleTelegramUnsubscribe(request, env);
+      }
+
+      // A host we claim only to serve unsubscribe links. Anything else asked for
+      // on it gets a page saying so: not the root identifier below, which would
+      // tell anyone trimming a link in an email the name and version of the
+      // worker behind it, and not the JSON 404 meant for API callers.
+      if ((method === 'GET' || method === 'HEAD') && !path.startsWith('/api/') && isUnsubscribeHost(env, url.hostname)) {
+        return handleUnsubscribeHostLanding();
       }
 
       // ── Root — worker identifier ──

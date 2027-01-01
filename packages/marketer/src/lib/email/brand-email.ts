@@ -1,7 +1,7 @@
 /** Turns a brand's own copy into the email that gets sent. Visibility's path is in renderer.ts. */
 
 import type { Brand } from '../brands';
-import { APP_URLS } from '../../constants';
+import { unsubscribeUrl } from '../../constants';
 import { injectUtmParams, interpolate, listPlaceholders, unsubscribeFooter, withUnsubscribe } from './renderer';
 
 export interface BrandEmail {
@@ -20,7 +20,7 @@ export function brandPlaceholders(brand: Brand, to: string): Record<string, stri
     homeUrl: brand.homeUrl,
     appUrl: brand.appUrl,
     pricingUrl: brand.pricingUrl,
-    unsubscribeUrl: APP_URLS.UNSUBSCRIBE(to),
+    unsubscribeUrl: unsubscribeUrl(brand.unsubscribeBase, to),
   };
 }
 
@@ -45,7 +45,7 @@ export function composeBrandEmail(
   // Values come from outside, so they are escaped. The footer is ours, so it is put in afterwards.
   const FOOTER = '\u0000footer\u0000';
   const body = interpolate(withUnsubscribe(input.html).replace(/\{\{\s*unsubscribe\s*(?:\|[^{}]*)?\}\}/g, FOOTER), vars, { escape: escapeHtml, onMissing });
-  const html = body.split(FOOTER).join(unsubscribeFooter(input.to));
+  const html = body.split(FOOTER).join(unsubscribeFooter(input.to, brand.unsubscribeBase));
 
   return {
     subject: cleanSubject(interpolate(input.subject, vars, { onMissing })),

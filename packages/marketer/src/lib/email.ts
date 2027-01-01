@@ -16,11 +16,13 @@ import {
   CRON_EMAIL_TIME_BUDGET_MS,
   EVENT_TYPES,
   SKRIP_CONFIG,
+  cleanCompanyName,
+  unsubscribeUrl,
 } from '../constants';
 import { query, queryOne, execute, now } from './db';
 import { runWithConcurrency } from './concurrency';
 import { isUnsubscribed } from '../routes/gdpr';
-import { isSuppressed } from './suppression';
+import { addSuppression, hasOnlyEverBounced, isSuppressed } from './suppression';
 import { loadDailyDeliverability } from './deliverability';
 import { executeSecondaryChannels } from './channel-orchestrator';
 import { getSubjectAllActiveChannels } from './growth/context';
@@ -33,11 +35,13 @@ import {
 import {
   prepareTemplateContext as prepareTemplateContextV2,
   prepareWarmTemplateContext,
+  MISSING_SUBJECT_KEYS,
 } from './email/context';
-import { interpolate, renderTemplate } from './email/renderer';
+import { builtInTemplate, interpolate, listPlaceholders, renderTemplate } from './email/renderer';
 import { brandPlaceholders, cleanSubject, composeBrandEmail } from './email/brand-email';
-import { sendWithProvider } from './email/provider';
-import { getBrandContact } from './brand-contacts';
+import { ProviderError, sendWithProvider } from './email/provider';
+import { isResting, lastTrouble, noteTrouble } from './email/provider-trouble';
+import { LISTING_INVITE, getBrandContact } from './brand-contacts';
 import { coldSendCountKey, DEFAULT_BRAND, isDefaultBrand, listActiveBrands, type Brand } from './brands';
 import { emitTelemetryEvent } from './telemetry';
 import {
@@ -49,11 +53,82 @@ import {
   parseCampaignSchedule,
   COMPLIANCE,
 } from './warmup';
-import { verifyEmailDomain } from './email/verify';
+import { findAddressProblem, listBadAddress } from './email/address-check';
+import { countSentToday, pickInvitations } from './email/invitations';
 import type { WarmupStep } from './warmup';
 import { createAiEngineClient } from './ai-engine/client';
 
 const WARM_EMAIL_CONCURRENCY = 4;
+
+/** How long a run may hold an email before another may try it. A run lasts minutes at most. */
+const CLAIM_SECONDS = 3600;
+
+/**
+ * Take an email for this run, so that nothing else sends it too. False when
+ * another run has it, or when it was cancelled after this run read the queue.
+ *
+ * It works by moving the due time, which only one of two runs can do, and only
+ * while the email is still waiting. A run that dies in the middle leaves it to
+ * come up again later, unless the provider has reported on it by then: any
+ * report marks it as sent (see recordOutcomes).
+ */
+async function claimSend(env: Env, send: EmailSendRow): Promise<boolean> {
+  const result = await execute(
+    env.DB,
+    `UPDATE email_sends SET scheduled_at = ? WHERE id = ? AND status = '${EMAIL_STATUS.SCHEDULED}' AND scheduled_at = ?`,
+    [now() + CLAIM_SECONDS, send.id, send.scheduled_at],
+  );
+  return (result.meta?.changes ?? 0) === 1;
+}
+
+/** Try a write a few times, because losing this one could send someone the same email twice. */
+async function insist(write: () => Promise<unknown>): Promise<void> {
+  for (const pause of [200, 1000]) {
+    try {
+      await write();
+      return;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, pause));
+    }
+  }
+  await write();
+}
+
+/** Attempts at one email before giving up. The last ones are an hour apart, so this takes most of a day. */
+const MOST_TRIES = 24;
+/** The wait after a first attempt. It grows by as much each time, up to an hour. */
+const RETRY_SECONDS = 300;
+
+/**
+ * What becomes of an email that did not go out. Nothing sends a failed one again,
+ * so that is only for when another attempt is pointless, or could put the same
+ * email in someone's inbox twice.
+ */
+async function settleUnsent(env: Env, send: EmailSendRow, held: boolean, about: ProviderError['about'] | 'us', reason: string): Promise<void> {
+  const tries = Number(/\(try (\d+)\)$/.exec(send.error ?? '')?.[1] ?? 0) + 1;
+  const note = reason.slice(0, 300);
+
+  let set = `status = '${EMAIL_STATUS.FAILED}', error = ?, scheduled_at = ?`;
+  let params: unknown[] = [note, send.scheduled_at];
+  if (about === 'account') {
+    // It has nothing to do with this email, which goes back as it was.
+    set = 'scheduled_at = ?';
+    params = [send.scheduled_at];
+  } else if (about !== 'address' && tries < (about === 'unclear' ? 2 : MOST_TRIES)) {
+    // If the provider did take it, a report within the hour will mark it as sent.
+    set = 'error = ?, scheduled_at = ?';
+    params = [`${note} (try ${tries})`, now() + (about === 'unclear' ? CLAIM_SECONDS : Math.min(tries * RETRY_SECONDS, CLAIM_SECONDS))];
+  }
+
+  // Only while it is waiting: a report may have marked it as sent by now. And unless this
+  // run holds it, only while no other run does, which may be sending it at this moment.
+  await execute(
+    env.DB,
+    `UPDATE email_sends SET ${set} WHERE id = ? AND status = '${EMAIL_STATUS.SCHEDULED}' AND (? OR scheduled_at = ?)`,
+    [...params, send.id, held ? 1 : 0, send.scheduled_at],
+  ).catch((err) => console.error(`[Email] Could not note what became of ${send.id}, which comes up again:`, err));
+}
+
 const CAMPAIGN_CHANNELS = ['email', 'push', 'whatsapp', 'sms', 'telegram', 'contact_form'] as const;
 
 /**
@@ -387,6 +462,57 @@ type DueSend = EmailSendRow & {
   edited_html: string | null;
 };
 
+/**
+ * Placeholders a template is allowed to render as nothing.
+ *
+ * Either the renderer fills them in itself, or the copy is written so the
+ * sentence still reads when they are absent — an optional block on its own line,
+ * not a value quoted mid-sentence.
+ */
+const MAY_BE_EMPTY: ReadonlySet<string> = new Set([
+  // Supplied by renderTemplate, not by the prospect context.
+  'unsubscribe', 'unsubscribeUrl', 'unsubscribeLink', 'planIntro', 'subject', 'to', 'email',
+  // Blocks that stand alone, so an empty one simply does not appear.
+  'capabilityHookBlock', 'auditedPagesHeadline', 'contactNameGreeting', 'aiPersonalizationOpening',
+]);
+
+/**
+ * Placeholders this email would send empty, or values it should not state.
+ * A non-empty result means the email must not go out as it stands.
+ */
+export function visibilityEmailGaps(
+  templateKey: string,
+  isColdOutreach: boolean,
+  context: Record<string, unknown>,
+): string[] {
+  const gaps = new Set<string>();
+  const isEmpty = (value: unknown) =>
+    value === undefined || value === null || String(value).trim() === '';
+
+  // A hole in the subject line, recorded when the variant was filled in.
+  for (const key of (context[MISSING_SUBJECT_KEYS] as string[] | undefined) ?? []) {
+    gaps.add(key);
+  }
+
+  // What the body states, read off the template rather than kept in a list
+  // beside it: a list drifts, and the templates are what actually goes out.
+  const template = builtInTemplate(templateKey);
+  if (template) {
+    for (const { key, hasFallback } of listPlaceholders(template)) {
+      if (hasFallback || MAY_BE_EMPTY.has(key)) continue;
+      if (isEmpty(context[key])) gaps.add(key);
+    }
+  }
+
+  // Belt and braces: discovery is gated too, but a name can also arrive from a
+  // KV context stored before that gate existed.
+  if (isColdOutreach && context.companyName !== undefined && cleanCompanyName(context.companyName) === null) {
+    gaps.add('companyName');
+  }
+
+  return [...gaps];
+}
+
 /** Works out Visibility's subject and template values, including A/B variants and AI personalisation. */
 async function composeVisibilityEmail(
   env: Env,
@@ -395,7 +521,7 @@ async function composeVisibilityEmail(
   baseContext: Record<string, unknown>,
   campaignSlug: string,
   brand: Brand,
-): Promise<{ subject: string; context: Record<string, unknown> }> {
+): Promise<{ subject: string; context: Record<string, unknown>; missing: string[] }> {
   const variantWeights = await loadVariantWeights(env.KV_MARKETING, send.template_key);
   let context = isColdOutreach
     ? prepareTemplateContext(baseContext, send.template_key, variantWeights)
@@ -467,7 +593,9 @@ async function composeVisibilityEmail(
     delete context._bodyVariantIdx;
   }
 
-  return { subject, context };
+  // Collapses the double space an absent value used to leave behind. The gap
+  // check below is what stops the email; this only tidies what does go out.
+  return { subject: cleanSubject(subject), context, missing: visibilityEmailGaps(send.template_key, isColdOutreach, context) };
 }
 
 /**
@@ -510,7 +638,7 @@ async function processDueEmailsForBrand(
   if (!brand.sender) return 0;
   const currentTime = now();
 
-  const dueSends = await query<DueSend>(
+  const loadDue = (which: string, param: string) => query<DueSend>(
     env.DB,
     `SELECT es.*, est.subject, est.template_key, est.step_order, seq.name as sequence_name, seq.trigger_event,
             tpl.subject AS edited_subject, tpl.html AS edited_html
@@ -519,13 +647,29 @@ async function processDueEmailsForBrand(
      JOIN email_sequences seq ON es.sequence_id = seq.id
      ${brand.isDefault ? 'LEFT JOIN' : 'JOIN'} email_templates tpl
        ON tpl.brand = seq.brand AND tpl.template_key = est.template_key AND tpl.is_live = 1
-     WHERE es.status = '${EMAIL_STATUS.SCHEDULED}' AND es.scheduled_at <= ? AND seq.brand = ?
+     WHERE es.status = '${EMAIL_STATUS.SCHEDULED}' AND es.scheduled_at <= ? AND seq.brand = ? AND ${which}
      ORDER BY es.scheduled_at ASC
      LIMIT ?`,
-    [currentTime, brand.slug, batchSize]
+    [currentTime, brand.slug, param, batchSize]
   );
 
+  // Listing invitations are read apart and come last. Hundreds can be waiting, and
+  // in one queue they would fill every batch and keep back a welcome email.
+  const dueSends = await loadDue('seq.trigger_event <> ?', LISTING_INVITE);
+  const invitations = await pickInvitations(env, brand, currentTime, { force: options.force, most: batchSize });
+  if (invitations.length > 0) {
+    dueSends.push(...await loadDue('es.id IN (SELECT value FROM json_each(?))', JSON.stringify(invitations)));
+  }
+
   if (dueSends.length === 0) return 0;
+
+  const trouble = await lastTrouble(env, brand.slug);
+  if (!options.force && isResting(trouble, currentTime)) {
+    console.warn(`[Email] ${brand.slug}: ${dueSends.length} due emails wait, because the provider took none a moment ago (${trouble?.message})`);
+    return 0;
+  }
+  /** Set when the provider takes nothing from us, so that the rest of this run leaves it alone. */
+  let turnedAway = false;
 
   const dateKey = coldSendCountKey(env, brand, todayDateKey());
   let coldBudgetExhausted = false;
@@ -618,14 +762,49 @@ async function processDueEmailsForBrand(
     send: DueSend,
     isColdOutreach: boolean,
   ): Promise<boolean> => {
+    if (turnedAway) return false;
+    /** Whether this run has taken the email. Until then another run may be sending it. */
+    let held = false;
+    /** Set once the provider has the email. From then on nothing may record it as failed. */
+    let left: { at: number; localMessageId: string; messageId: string | null } | null = null;
     try {
       if (await isUnsubscribed(env, send.contact_email) || await isSuppressed(env.DB, send.contact_email)) {
         await execute(
           env.DB,
-          `UPDATE email_sends SET status = '${EMAIL_STATUS.CANCELLED}', error = 'suppressed' WHERE id = ?`,
+          `UPDATE email_sends SET status = '${EMAIL_STATUS.CANCELLED}', error = 'suppressed' WHERE id = ? AND status = '${EMAIL_STATUS.SCHEDULED}'`,
           [send.id],
         );
         return false;
+      }
+
+      // An address that has only ever refused us does not start accepting mail
+      // because we tried again: 2,262 of the sends to date went to one that had
+      // bounced, and 2,248 bounced a second time. Suppress it and stop. One that
+      // has taken delivery before is left alone — that bounce was transient.
+      if (await hasOnlyEverBounced(env.DB, send.contact_email)) {
+        console.log(`[Email] Not sending ${send.id}: ${send.contact_email} has bounced before`);
+        await addSuppression(env.DB, send.contact_email, 'hard_bounce', 'admin', { via: 'prior_bounce_on_send' });
+        await execute(
+          env.DB,
+          `UPDATE email_sends SET status = '${EMAIL_STATUS.CANCELLED}', error = 'bounced_before'
+            WHERE contact_email = ? AND status = '${EMAIL_STATUS.SCHEDULED}'`,
+          [send.contact_email],
+        );
+        return false;
+      }
+
+      if (isColdOutreach || send.trigger_event === LISTING_INVITE) {
+        const problem = await findAddressProblem(env, send.contact_email);
+        if (problem) {
+          console.log(`[Email] Not sending ${send.id}: ${problem.why}`);
+          if (problem.forGood) await listBadAddress(env, send.contact_email, problem.why);
+          else await execute(
+            env.DB,
+            `UPDATE email_sends SET status = '${EMAIL_STATUS.CANCELLED}', error = ? WHERE contact_email = ? AND sequence_id = ? AND status = '${EMAIL_STATUS.SCHEDULED}'`,
+            [problem.why, send.contact_email, send.sequence_id],
+          );
+          return false;
+        }
       }
 
       const contextJson = await env.KV_MARKETING.get(`${KV_PREFIX.EMAIL_CONTEXT}${send.contact_email}:${send.sequence_id}`);
@@ -661,8 +840,9 @@ async function processDueEmailsForBrand(
       let context = baseContext;
       let subject: string;
       let html: string | undefined;
+      let missing: string[];
       if (brand.isDefault) {
-        ({ context, subject } = await composeVisibilityEmail(env, send, isColdOutreach, baseContext, activeCampaignSlug, brand));
+        ({ context, subject, missing } = await composeVisibilityEmail(env, send, isColdOutreach, baseContext, activeCampaignSlug, brand));
       } else {
         const composed = composeBrandEmail(brand, {
           to: send.contact_email,
@@ -672,18 +852,22 @@ async function processDueEmailsForBrand(
           campaignSlug: activeCampaignSlug,
           context: baseContext,
         });
-        if (composed.missing.length > 0) {
-          // Not "failed", which the reputation report counts as a bounce.
-          const reason = `No value for ${composed.missing.map((key) => `{{${key}}}`).join(', ')}`;
-          console.error(`[Email] Not sending ${send.id} (${brand.slug}, ${send.template_key}): ${reason}`);
-          await execute(
-            env.DB,
-            `UPDATE email_sends SET status = '${EMAIL_STATUS.CANCELLED}', error = ? WHERE id = ?`,
-            [reason, send.id],
-          );
-          return false;
-        }
-        ({ subject, html } = composed);
+        ({ subject, html, missing } = composed);
+      }
+
+      // Every brand, Visibility included: an email with a hole in it does not go
+      // out. Until now this ran only for the other brands, so the 10,923 cold
+      // sends were never checked.
+      if (missing.length > 0) {
+        // Not "failed", which the reputation report counts as a bounce.
+        const reason = `No value for ${missing.map((key) => `{{${key}}}`).join(', ')}`;
+        console.error(`[Email] Not sending ${send.id} (${brand.slug}, ${send.template_key}): ${reason}`);
+        await execute(
+          env.DB,
+          `UPDATE email_sends SET status = '${EMAIL_STATUS.CANCELLED}', error = ? WHERE id = ? AND status = '${EMAIL_STATUS.SCHEDULED}'`,
+          [reason, send.id],
+        );
+        return false;
       }
 
       // Extract variant indices set by prepareTemplateContext / prepareWarmTemplateContext.
@@ -699,6 +883,12 @@ async function processDueEmailsForBrand(
         ? context._framingTier
         : null;
 
+      held = await claimSend(env, send);
+      if (!held) {
+        console.log(`[Email] Not sending ${send.id}: another run has it, or it is no longer waiting`);
+        return false;
+      }
+
       const providerResult = await sendEmail(env, {
         to: send.contact_email,
         subject,
@@ -713,6 +903,7 @@ async function processDueEmailsForBrand(
 
       const localMessageId = providerResult.localMessageId;
       const sentAt = now();
+      left = { at: sentAt, localMessageId, messageId: providerResult.messageId };
 
       // Persist engagement correlator for webhook (see constants.KV_PREFIX.AB_SEND).
       // Best-effort — webhook has a fallback query path if this KV write fails.
@@ -745,7 +936,9 @@ async function processDueEmailsForBrand(
                 subject_variant_idx = ?,
                 body_variant_idx = ?,
                 brevo_message_id = ?,
-                framing_tier = ?
+                framing_tier = ?,
+                scheduled_at = ?,
+                error = NULL
           WHERE id = ?`,
         [
           sentAt,
@@ -755,9 +948,23 @@ async function processDueEmailsForBrand(
           bodyVariantIdx,
           providerResult.messageId,
           framingTier,
+          send.scheduled_at,
           send.id,
         ],
       );
+
+      // The denominator for the A/B weights. Without it a variant's weight was
+      // a bare count of reactions, so whichever had been sent most won.
+      try {
+        if (subjectVariantIdx !== null) {
+          await recordVariantEngagement(env.KV_MARKETING, send.template_key, 'subject', subjectVariantIdx, 'send', framingTier);
+        }
+        if (bodyVariantIdx !== null) {
+          await recordVariantEngagement(env.KV_MARKETING, send.template_key, 'body', bodyVariantIdx, 'send', framingTier);
+        }
+      } catch (abErr) {
+        console.warn(`[Email] Variant send tally failed for ${send.id}:`, abErr instanceof Error ? abErr.message : abErr);
+      }
 
       const tenantId = typeof context.tenantId === 'string' && context.tenantId.trim().length > 0
         ? context.tenantId.trim()
@@ -872,17 +1079,37 @@ async function processDueEmailsForBrand(
       return true;
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : String(err);
+      if (left) {
+        // Only the notes about it went wrong. Calling it failed is how 5,853 emails that
+        // had gone out came to read as unsent, and someone unsent can be written to again.
+        console.error(`[Email] ${send.id} went out, but not everything about it was recorded: ${errorMsg}`);
+        const { at, localMessageId, messageId } = left;
+        // First that it left, with nothing beside it that could fail once more: what
+        // stopped the note about those 5,853 was a missing column for the message id.
+        await insist(() => execute(
+          env.DB,
+          `UPDATE email_sends SET status = '${EMAIL_STATUS.SENT}', sent_at = COALESCE(sent_at, ?), scheduled_at = ?, error = NULL WHERE id = ?`,
+          [at, send.scheduled_at, send.id],
+        )).then(() => execute(
+          env.DB,
+          `UPDATE email_sends SET message_id = COALESCE(message_id, ?), brevo_message_id = COALESCE(brevo_message_id, ?) WHERE id = ?`,
+          [localMessageId, messageId, send.id],
+        )).catch((again) => console.error(`[Email] ${send.id} is still not fully recorded:`, again));
+        return true;
+      }
       console.error(`[Email] Failed to send ${send.id} to ${send.contact_email}: ${errorMsg}`);
-      await execute(
-        env.DB,
-        `UPDATE email_sends SET status = '${EMAIL_STATUS.FAILED}', error = ? WHERE id = ?`,
-        [errorMsg, send.id]
-      );
+      const about = err instanceof ProviderError ? err.about : 'us';
+      if (err instanceof ProviderError && (about === 'account' || about === 'unclear')) {
+        turnedAway = true;
+        await noteTrouble(env, brand.slug, err);
+      }
+      await settleUnsent(env, send, held, about, errorMsg);
       return false;
     }
   };
 
   for (const send of coldSends) {
+    if (turnedAway) break;
     const isColdOutreach = true;
 
     // Time-budget guard: stop claiming new cold sends if the cron is near its
@@ -936,20 +1163,6 @@ async function processDueEmailsForBrand(
           skippedDomainGap++;
           continue;
         }
-
-        // MX verification on first step only (step_order = 1) — skip entire send if domain has no MX
-        if (send.step_order === 1 || send.template_key.endsWith('-step1')) {
-          const mxResult = await verifyEmailDomain(env.KV_MARKETING, send.contact_email);
-          if (!mxResult.valid) {
-            console.log(`[Email] MX verification failed for ${domain}: ${mxResult.reason}, cancelling sequence`);
-            await execute(
-              env.DB,
-              `UPDATE email_sends SET status = '${EMAIL_STATUS.CANCELLED}', error = ? WHERE contact_email = ? AND sequence_id = ? AND status = '${EMAIL_STATUS.SCHEDULED}'`,
-              [`mx_verification_failed:${mxResult.reason}`, send.contact_email, send.sequence_id],
-            );
-            continue;
-          }
-        }
       }
     }
 
@@ -959,7 +1172,23 @@ async function processDueEmailsForBrand(
     }
   }
 
-  await runWithConcurrency(warmSends, WARM_EMAIL_CONCURRENCY, async (send) => {
+  // Everything that is not cold outreach has been sent as fast as the cron could
+  // push it, which is right for one person waiting on a welcome email and wrong
+  // for a brand telling thousands of businesses something at once. A brand with
+  // a daily limit stops at it. The count covers every email the brand has sent
+  // today, cold included, so the limit is a ceiling on the brand and not on one
+  // path through it; what is over the limit stays scheduled, oldest first, and
+  // goes out on a later day.
+  let warmDue = warmSends;
+  if (brand.dailySendLimit !== null && warmSends.length > 0) {
+    const remaining = Math.max(0, brand.dailySendLimit - await countSentToday(env, brand.slug, currentTime));
+    if (remaining < warmSends.length) {
+      console.log(`[Email] ${brand.slug} daily limit ${brand.dailySendLimit}: sending ${remaining} of ${warmSends.length} due, rest stays scheduled`);
+      warmDue = warmSends.slice(0, remaining);
+    }
+  }
+
+  await runWithConcurrency(warmDue, WARM_EMAIL_CONCURRENCY, async (send) => {
     const sent = await processSingleSend(send, false);
     if (sent) sentCount++;
   });
@@ -1017,8 +1246,8 @@ interface EmailPayload {
 /**
  * Send one email via configured provider.
  *
- * Returns the provider's message id (or `null` if suppressed / in dev mode /
- * provider did not surface one). Callers persist the id onto the email_sends
+ * Returns the provider's message id (or `null` if in dev mode / provider did
+ * not surface one). Callers persist the id onto the email_sends
  * row so webhooks can correlate opens, clicks, bounces, and complaints.
  */
 async function sendEmail(
@@ -1026,11 +1255,6 @@ async function sendEmail(
   payload: EmailPayload,
 ): Promise<{ messageId: string | null; localMessageId: string }> {
   const { to, subject, templateKey, context, sendId, messageId, brand } = payload;
-
-  if (await isUnsubscribed(env, to)) {
-    console.log(`[Email] Skipping send to ${to} - unsubscribed`);
-    return { messageId: null, localMessageId: messageId };
-  }
 
   let htmlBody = payload.html ?? await renderTemplate(env, templateKey, {
     ...context,
@@ -1046,18 +1270,24 @@ async function sendEmail(
     htmlBody = injectAiPersonalizationBlock(htmlBody, personalizationOpening);
   }
 
-  if (env.ENVIRONMENT === 'development' || !env.EMAIL_API_KEY) {
+  // Only here. In production a missing key is an error, or a whole queue would
+  // read as sent without a single email leaving.
+  if (env.ENVIRONMENT === 'development') {
     console.log(`[Email:Dev] Would send to ${to}: "${subject}" (template: ${templateKey})`);
     return { messageId: null, localMessageId: messageId };
   }
 
-  const isCold = brand.isDefault && templateKey.startsWith('cold-outreach-');
+  // Cold outreach used to skip List-Unsubscribe to read as a personal note. It
+  // is the one place it matters most: 421 people hunted for the footer link and
+  // the complaint rate is what decides whether any of this reaches an inbox.
+  // One-click opt-out now goes on every email.
   const providerResult = await sendWithProvider(env, to, subject, htmlBody, {
-    skipBulkHeaders: isCold,
     sendId,
     messageId,
     templateKey,
     sender: brand.sender ?? undefined,
+    unsubscribeUrl: unsubscribeUrl(brand.unsubscribeBase, to),
+    brandSlug: brand.slug,
   });
   return {
     messageId: providerResult.messageId,

@@ -12,7 +12,7 @@ import { KV_PREFIX } from '../../src/constants';
  *  1. Resolve the email_sends row using the sendId encoded in payload.tag (`send:<id>`).
  *  2. Fall back to brevo_message_id matching when tag is missing.
  *  3. Fall back to latest-sent-by-email when neither correlator is present.
- *  4. UPDATE email_sends with COALESCE(opened_at, ?) and incrementing counters.
+ *  4. UPDATE email_sends with COALESCE(opened_at, ?1) and incrementing counters.
  *  5. Call recordVariantEngagement with the row's subject_variant_idx / body_variant_idx.
  */
 
@@ -52,7 +52,7 @@ describe('handleBrevoWebhook — P0 engagement UPDATE + correlation', () => {
         expect(res.status).toBeLessThan(500);
 
         const update = env.DB._queries.find((q) =>
-            /UPDATE email_sends\s+SET\s+opened_at\s*=\s*COALESCE\(opened_at,\s*\?\)/i.test(q.sql) &&
+            /UPDATE email_sends\s+SET\s+opened_at\s*=\s*COALESCE\(opened_at,\s*\?1\)/i.test(q.sql) &&
             /open_count\s*=\s*open_count\s*\+\s*1/i.test(q.sql),
         );
         expect(update).toBeDefined();
@@ -71,16 +71,15 @@ describe('handleBrevoWebhook — P0 engagement UPDATE + correlation', () => {
         await post(env, 'click', { tag: 'send:7' });
 
         const update = env.DB._queries.find((q) =>
-            /UPDATE email_sends\s+SET\s+clicked_at\s*=\s*COALESCE\(clicked_at,\s*\?\)/i.test(q.sql) &&
+            /UPDATE email_sends\s+SET\s+clicked_at\s*=\s*COALESCE\(clicked_at,\s*\?1\)/i.test(q.sql) &&
             /click_count\s*=\s*click_count\s*\+\s*1/i.test(q.sql) &&
-            /opened_at\s*=\s*COALESCE\(opened_at,\s*\?\)/i.test(q.sql),
+            /opened_at\s*=\s*COALESCE\(opened_at,\s*\?1\)/i.test(q.sql),
         );
         expect(update).toBeDefined();
         if (update) {
-            // params: [clickTs, clickTs, id]
+            // params: [clickTs, id]
             expect(update.params[0]).toBe(1_711_000_000);
-            expect(update.params[1]).toBe(1_711_000_000);
-            expect(update.params[2]).toBe(7);
+            expect(update.params[1]).toBe(7);
         }
     });
 

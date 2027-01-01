@@ -4,6 +4,7 @@ import { query } from '../../lib/db';
 import { processDueEmails } from '../../lib/email';
 import { copyResultsPage, CopyResultsError } from '../../lib/email/copy-results';
 import { loadPastOutcomes, PastOutcomesError } from '../../lib/email/outcomes';
+import { DEFAULT_BRAND } from '../../lib/brands';
 import { KV_PREFIX, PAGINATION, MESSAGES } from '../../constants';
 import { parsePositiveIntParam } from './admin-lib';
 
@@ -86,10 +87,17 @@ export async function handleLoadEmailHistory(
   request: Request,
   env: Env
 ): Promise<Response> {
-  const body = await request.json().catch(() => null) as { cursor?: unknown } | null;
+  const body = await request.json().catch(() => null) as { cursor?: unknown; brand?: unknown } | null;
+  // A brand that sends on its own provider account has its own log to read.
+  const brand = typeof body?.brand === 'string' && /^[a-z0-9-]{1,32}$/.test(body.brand) ? body.brand : DEFAULT_BRAND;
   try {
-    const page = await loadPastOutcomes(env, typeof body?.cursor === 'string' ? body.cursor : null);
-    if (page.cursor === null) await env.KV_MARKETING.put(`${KV_PREFIX.EMAIL_HISTORY}loaded-at`, new Date().toISOString());
+    const page = await loadPastOutcomes(env, typeof body?.cursor === 'string' ? body.cursor : null, brand);
+    // Visibility keeps the unsuffixed key: it is already set in production, and
+    // changing it would report that history had never been loaded.
+    if (page.cursor === null) {
+      const key = `${KV_PREFIX.EMAIL_HISTORY}loaded-at${brand === DEFAULT_BRAND ? '' : `:${brand}`}`;
+      await env.KV_MARKETING.put(key, new Date().toISOString());
+    }
     return ok(page);
   } catch (err) {
     if (err instanceof PastOutcomesError) return badRequest(err.message);

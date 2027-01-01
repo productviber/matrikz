@@ -1,9 +1,8 @@
 import type { Env } from '../../types';
-import type { EmailSender } from '../brands';
+import { emailApiKeyFor, type EmailSender } from '../brands';
 import { APP_URLS, CONTENT_TYPE_JSON, EMAIL_CONFIG } from '../../constants';
 
 interface SendWithProviderOptions {
-  skipBulkHeaders?: boolean;
   /**
    * Stable identifier from our side (email_sends.id) threaded into provider
    * tags so webhook handlers can correlate opens/clicks back to the exact row.
@@ -16,11 +15,98 @@ interface SendWithProviderOptions {
   templateKey?: string;
   /** Who the email is from. Defaults to FROM_NAME / FROM_EMAIL. */
   sender?: EmailSender;
+  /**
+   * Where List-Unsubscribe points. Defaults to Visibility's page. A brand on its
+   * own domain passes its own, so the one-click header matches the sender's
+   * domain instead of naming a third one.
+   */
+  unsubscribeUrl?: string;
+  /**
+   * Which brand is sending. Picks the provider key, because a sender address is
+   * only accepted by the account that verified it. Left out: EMAIL_API_KEY.
+   */
+  brandSlug?: string;
+}
+
+/** Without a limit, a provider that hangs would hold up everyone's mail. */
+const ANSWER_WITHIN_MS = 30_000;
+
+/** The provider did not take an email. */
+export class ProviderError extends Error {
+  /** `status` is the HTTP status, or 0 for no answer at all. */
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = 'ProviderError';
+  }
+
+  /**
+   * What its answer is about, which decides what becomes of the email.
+   *
+   *   account  us: no valid key or sender, no credits, suspended, too many at once.
+   *            Any other email would fare the same.
+   *   address  the person's address, which it would turn down again
+   *   email    something else about this one
+   *   unclear  it broke down on the way. The email may have left: Brevo once
+   *            answered 522, and later reported that very email as bounced.
+   */
+  get about(): 'account' | 'address' | 'email' | 'unclear' {
+    if (this.status === 0 || this.status >= 500) return 'unclear';
+    if ([401, 402, 403, 429].includes(this.status) || /not_enough_credits|account_under_validation|permission_denied|\bsender\b/i.test(this.message)) return 'account';
+    // Brevo says "email is not valid in to", SendGrid names the field.
+    return /\bin to\b|personalizations\.\d+\.to\b/.test(this.message) ? 'address' : 'email';
+  }
+}
+
+async function handOver(provider: string, url: string, headers: Record<string, string>, payload: unknown): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': CONTENT_TYPE_JSON },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(ANSWER_WITHIN_MS),
+    });
+  } catch (err) {
+    throw new ProviderError(`${provider} did not answer: ${err instanceof Error ? err.message : err}`, 0);
+  }
+  if (!res.ok) {
+    throw new ProviderError(`${provider} API error ${res.status}: ${await res.text().catch(() => '')}`, res.status);
+  }
+  return res;
 }
 
 export interface ProviderSendResult {
   /** Provider-returned message id (Brevo `messageId`, SendGrid `X-Message-Id`). May be null if the API didn't return one. */
   messageId: string | null;
+}
+
+/**
+ * Wrap rendered copy in a real HTML document.
+ *
+ * Templates are fragments — a run of `<p>` and `<div>` elements with no
+ * `<html>`, `<head>` or `<body>`. Mail clients cope with that, but Brevo
+ * injects its open-tracking pixel immediately before `</body>`, and a fragment
+ * has none: every email we have ever sent went out untrackable for opens.
+ * Clicks were unaffected, because those are href rewrites, which is why the
+ * history shows clicks with no opens rather than silence on both.
+ *
+ * The wrapper also carries the charset and viewport that fragments lacked, so
+ * the rupee sign and em dashes stop depending on the client guessing UTF-8.
+ *
+ * Copy that already supplies its own document is passed through untouched.
+ */
+export function asEmailDocument(html: string): string {
+  if (/<html[\s>]/i.test(html)) return html;
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+</head>
+<body>
+${html}
+</body>
+</html>`;
 }
 
 /**
@@ -35,16 +121,27 @@ export async function sendWithProvider(
   options?: SendWithProviderOptions,
 ): Promise<ProviderSendResult> {
   const provider = env.EMAIL_PROVIDER ?? EMAIL_CONFIG.DEFAULT_PROVIDER;
+  const apiKey = options?.brandSlug ? emailApiKeyFor(env, options.brandSlug) : env.EMAIL_API_KEY;
+  if (!apiKey) {
+    throw new ProviderError(
+      `No provider key for ${options?.brandSlug ?? 'this email'}. Set EMAIL_API_KEY, or ` +
+      `EMAIL_API_KEY_${(options?.brandSlug ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '_')} for a brand sending from its own account.`,
+      401,
+    );
+  }
+
+  // Both providers want a whole document, not the fragment the templates hold.
+  const body = asEmailDocument(html);
 
   if (provider === 'brevo') {
-    return sendViaBrevo(env, to, subject, html, options);
+    return sendViaBrevo(env, to, subject, body, apiKey, options);
   }
 
   if (provider === 'sendgrid') {
-    return sendViaSendGrid(env, to, subject, html, options);
+    return sendViaSendGrid(env, to, subject, body, apiKey, options);
   }
 
-  return { messageId: null };
+  throw new ProviderError(`Unknown email provider "${provider}". EMAIL_PROVIDER can be brevo or sendgrid.`, 401);
 }
 
 async function sendViaBrevo(
@@ -52,9 +149,10 @@ async function sendViaBrevo(
   to: string,
   subject: string,
   html: string,
+  apiKey: string,
   options?: SendWithProviderOptions,
 ): Promise<ProviderSendResult> {
-  const unsubUrl = APP_URLS.UNSUBSCRIBE(to);
+  const unsubUrl = options?.unsubscribeUrl ?? APP_URLS.UNSUBSCRIBE(to);
 
   const payload: Record<string, unknown> = {
     sender: { name: options?.sender?.name ?? env.FROM_NAME, email: options?.sender?.email ?? env.FROM_EMAIL },
@@ -80,28 +178,17 @@ async function sendViaBrevo(
     headers['X-VM-Send-Id'] = String(options.sendId);
   }
 
-  if (!options?.skipBulkHeaders) {
-    headers['List-Unsubscribe'] = `<${unsubUrl}>`;
-    headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
-  }
+  // Every email, cold outreach included. Cold used to skip these to read as a
+  // personal note, which left the people most likely to want out with nothing
+  // but a footer link to hunt for.
+  headers['List-Unsubscribe'] = `<${unsubUrl}>`;
+  headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
 
   if (Object.keys(headers).length > 0) {
     payload.headers = headers;
   }
 
-  const res = await fetch(EMAIL_CONFIG.BREVO_API_URL, {
-    method: 'POST',
-    headers: {
-      [EMAIL_CONFIG.BREVO_AUTH_HEADER]: env.EMAIL_API_KEY!,
-      'Content-Type': CONTENT_TYPE_JSON,
-    },
-    body: JSON.stringify(payload),
-  });
-
-  if (!res.ok) {
-    const errBody = await res.text();
-    throw new Error(`Brevo API error ${res.status}: ${errBody}`);
-  }
+  const res = await handOver('Brevo', EMAIL_CONFIG.BREVO_API_URL, { [EMAIL_CONFIG.BREVO_AUTH_HEADER]: apiKey }, payload);
 
   // Brevo returns `{ "messageId": "<abc@smtp-relay.sendinblue.com>" }` on success.
   let messageId: string | null = null;
@@ -121,9 +208,10 @@ async function sendViaSendGrid(
   to: string,
   subject: string,
   html: string,
+  apiKey: string,
   options?: SendWithProviderOptions,
 ): Promise<ProviderSendResult> {
-  const unsubUrl = APP_URLS.UNSUBSCRIBE(to);
+  const unsubUrl = options?.unsubscribeUrl ?? APP_URLS.UNSUBSCRIBE(to);
   const headers: Record<string, string> = {
     'List-Unsubscribe': `<${unsubUrl}>`,
     'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
@@ -140,27 +228,15 @@ async function sendViaSendGrid(
   if (options?.sendId != null) customArgs.vm_send_id = String(options.sendId);
   if (options?.templateKey) customArgs.vm_template_key = options.templateKey;
 
-  const res = await fetch(EMAIL_CONFIG.SENDGRID_API_URL, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${env.EMAIL_API_KEY!}`,
-      'Content-Type': CONTENT_TYPE_JSON,
-    },
-    body: JSON.stringify({
-      personalizations: [{ to: [{ email: to }] }],
-      from: { email: options?.sender?.email ?? env.FROM_EMAIL, name: options?.sender?.name ?? env.FROM_NAME },
-      reply_to: options?.sender?.replyTo ? { email: options.sender.replyTo } : undefined,
-      subject,
-      content: [{ type: EMAIL_CONFIG.SENDGRID_CONTENT_TYPE, value: html }],
-      headers,
-      custom_args: Object.keys(customArgs).length > 0 ? customArgs : undefined,
-    }),
+  const res = await handOver('SendGrid', EMAIL_CONFIG.SENDGRID_API_URL, { Authorization: `Bearer ${apiKey}` }, {
+    personalizations: [{ to: [{ email: to }] }],
+    from: { email: options?.sender?.email ?? env.FROM_EMAIL, name: options?.sender?.name ?? env.FROM_NAME },
+    reply_to: options?.sender?.replyTo ? { email: options.sender.replyTo } : undefined,
+    subject,
+    content: [{ type: EMAIL_CONFIG.SENDGRID_CONTENT_TYPE, value: html }],
+    headers,
+    custom_args: Object.keys(customArgs).length > 0 ? customArgs : undefined,
   });
-
-  if (!res.ok) {
-    const errBody = await res.text();
-    throw new Error(`SendGrid API error ${res.status}: ${errBody}`);
-  }
 
   const messageId = res.headers.get('X-Message-Id');
   return { messageId: messageId ?? null };

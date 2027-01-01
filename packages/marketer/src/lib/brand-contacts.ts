@@ -1,9 +1,16 @@
 /** Where each person stands with each brand other than Visibility (see lib/crm.ts for that). */
 
 import type { Env, MarketingContactRow } from '../types';
-import { execute, now, queryOne } from './db';
+import { execute, now, query, queryOne } from './db';
 
 export type ContactStatus = MarketingContactRow['status'];
+
+/**
+ * "Your shop has a page here, claim it": sent to people who have not asked for anything, so they are
+ * prospects until they claim. Not named outbound.* because those skip Gmail and other personal
+ * addresses, which is what most of these shops use.
+ */
+export const LISTING_INVITE = 'shop.listing_published';
 
 export interface BrandContactRow {
   brand: string;
@@ -24,6 +31,27 @@ export async function getBrandContact(env: Env, brand: string, email: string): P
     `SELECT * FROM brand_contacts WHERE brand = ? AND email = ?`,
     [brand, email],
   );
+}
+
+/** Whether someone has already claimed this listing, or asked to. */
+export async function isListingClaimed(env: Env, brand: string, listingUrl: string): Promise<boolean> {
+  return Boolean(await queryOne(
+    env.DB,
+    `SELECT 1 AS found FROM brand_contacts
+      WHERE brand = ? AND status IN ('lead', 'trial', 'customer') AND json_extract(metadata, '$.listingUrl') = ? LIMIT 1`,
+    [brand, listingUrl],
+  ));
+}
+
+/** Others invited to claim this listing: the owner may have claimed it with another address. */
+export async function invitedToListing(env: Env, brand: string, listingUrl: string): Promise<string[]> {
+  const rows = await query<{ email: string }>(
+    env.DB,
+    `SELECT email FROM brand_contacts
+      WHERE brand = ? AND status IN ('prospect', 'engaged') AND json_extract(metadata, '$.listingUrl') = ?`,
+    [brand, listingUrl],
+  );
+  return rows.map((row) => row.email);
 }
 
 /** Create or update a contact. Fields left out keep their current value. */

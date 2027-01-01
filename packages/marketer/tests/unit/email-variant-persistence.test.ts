@@ -83,7 +83,7 @@ describe('processDueEmails — P0 variant persistence', () => {
         );
         expect(persistQuery).toBeDefined();
         if (persistQuery) {
-            // params order: [sentAt, localMessageId, renderedSubject, subjectVariantIdx, bodyVariantIdx, brevoMessageId, framingTier, id]
+            // params order: [sentAt, localMessageId, renderedSubject, subjectVariantIdx, bodyVariantIdx, brevoMessageId, framingTier, scheduledAt, id]
             expect(typeof persistQuery.params[1]).toBe('string');
             expect((persistQuery.params[1] as string).length).toBeGreaterThan(0);
             expect(persistQuery.params[5]).toBe('brevo-msg-abc-123');
@@ -91,7 +91,8 @@ describe('processDueEmails — P0 variant persistence', () => {
             expect(
                 persistQuery.params[6] === null || typeof persistQuery.params[6] === 'string',
             ).toBe(true);
-            expect(persistQuery.params[7]).toBe(42);
+            expect(persistQuery.params[7]).toBe(due.scheduled_at);
+            expect(persistQuery.params[8]).toBe(42);
             // rendered_subject should be a non-empty string (template will have had companyName replaced or left as-is).
             expect(typeof persistQuery.params[2]).toBe('string');
             expect((persistQuery.params[2] as string).length).toBeGreaterThan(0);
@@ -119,12 +120,12 @@ describe('processDueEmails — P0 variant persistence', () => {
         expect(body.tags).toContain('tpl:cold_outreach');
     });
 
-    it('marks the row failed when the provider throws (no rendered_subject persisted)', async () => {
+    it('marks the row failed when the provider refuses the address (no rendered_subject persisted)', async () => {
         const due = makeDueRow({ id: 77 });
         env.DB.onQuery(/FROM email_sends es\s+JOIN email_steps est/i, () => [due]);
         env.DB.onQuery(/SELECT/i, () => []);
 
-        fetchSpy.mockImplementationOnce(async () => new Response('boom', { status: 500 }));
+        fetchSpy.mockImplementationOnce(async () => Response.json({ code: 'invalid_parameter', message: 'email is not valid in to' }, { status: 400 }));
 
         await processDueEmails(env as any, 10, { force: true });
 
@@ -133,7 +134,8 @@ describe('processDueEmails — P0 variant persistence', () => {
         );
         expect(failUpdate).toBeDefined();
         if (failUpdate) {
-            expect(failUpdate.params[1]).toBe(77);
+            expect(failUpdate.params[1]).toBe(due.scheduled_at);
+            expect(failUpdate.params[2]).toBe(77);
         }
 
         // ab:send correlator must NOT be written when send fails.

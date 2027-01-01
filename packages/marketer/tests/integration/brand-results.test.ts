@@ -19,6 +19,8 @@ let env: any;
 /** Stands in for Brevo's log. */
 let brevoLog: (params: URLSearchParams) => Response;
 let asked: URLSearchParams[];
+/** Which provider key each read of Brevo's log was made with. */
+let askedKeys: string[];
 
 beforeAll(async () => { db = await createRealDb(); }, 60_000);
 afterAll(async () => { await db?.dispose(); });
@@ -29,11 +31,13 @@ beforeEach(async () => {
     AFFILIATE_AUTH_SECRET: 'affiliate-secret', EMAIL_PROVIDER: 'brevo', EMAIL_API_KEY: 'provider-key',
   } as any);
   asked = [];
+  askedKeys = [];
   brevoLog = () => Response.json({ code: 'document_not_found', message: 'none' }, { status: 400 });
-  vi.stubGlobal('fetch', async (input: string) => {
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
     const url = new URL(String(input));
     if (url.pathname !== '/v3/smtp/statistics/events') return Response.json({});
     asked.push(url.searchParams);
+    askedKeys.push(String(new Headers(init?.headers).get('api-key')));
     return brevoLog(url.searchParams);
   });
 });
@@ -276,4 +280,60 @@ it('the migration moves the clicks on cold emails, which could only be on Unsubs
   await db.run(correctionIn(UNSUBSCRIBE_CLICKS));
   expect(await rowOf(cold)).toMatchObject({ clicked_at: null, click_count: 0, unsubscribe_clicked_at: 1_780_000_000 });
   expect(await rowOf(other)).toMatchObject({ clicked_at: 1_780_000_000, click_count: 2, unsubscribe_clicked_at: null });
+});
+
+describe("reading a brand's own provider account", () => {
+  /** Beeline sends on its own key, so its results are in its own Brevo log. */
+  async function beelineSend(email: string) {
+    await db.run(
+      `INSERT OR IGNORE INTO email_sequences (id, brand, name, trigger_event, is_active) VALUES (900, 'beeline', 'Welcome', 'user.signup', 1)`,
+    );
+    await db.run(`INSERT OR IGNORE INTO email_steps (id, sequence_id, step_order, template_key, subject) VALUES (900, 900, 1, 'welcome', 'Hi')`);
+    await db.run(
+      `INSERT INTO email_sends (contact_email, sequence_id, step_id, status, scheduled_at, sent_at)
+       VALUES (?, 900, 900, 'sent', ?, ?)`,
+      email, nowSeconds() - 2 * DAY, nowSeconds() - 2 * DAY,
+    );
+  }
+
+  it('reads it with the brand\'s own key, not the shared one', async () => {
+    env.EMAIL_API_KEY_BEELINE = 'beeline-own-key';
+    await beelineSend('owner@beeline.test');
+    const { status } = await call('POST', '/api/admin/emails/history', { brand: 'beeline' });
+    expect(status).toBe(200);
+    expect(askedKeys.length).toBeGreaterThan(0);
+    expect([...new Set(askedKeys)]).toEqual(['beeline-own-key']);
+  });
+
+  it('still reads Visibility with the shared key when no brand is named', async () => {
+    env.EMAIL_API_KEY_BEELINE = 'beeline-own-key';
+    await sentEmail('a@x.test', { sent_at: nowSeconds() - 2 * DAY });
+    expect((await call('POST', '/api/admin/emails/history', {})).status).toBe(200);
+    expect([...new Set(askedKeys)]).toEqual(['provider-key']);
+  });
+
+  it('reads back only to the brand\'s first send, not the whole table\'s', async () => {
+    // Visibility sent long ago; Beeline sent two days ago. Beeline's read must
+    // not walk back through two hundred days of someone else's history.
+    await sentEmail('old@x.test', { sent_at: nowSeconds() - 200 * DAY });
+    env.EMAIL_API_KEY_BEELINE = 'beeline-own-key';
+    await beelineSend('owner@beeline.test');
+
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const { body } = await call('POST', '/api/admin/emails/history', { cursor, brand: 'beeline' });
+      cursor = body.data.cursor;
+      pages++;
+    } while (cursor && pages < 60);
+    // Seven logs, one range each: two days back needs no second range.
+    expect(pages).toBe(7);
+  });
+
+  it('refuses a brand name that is not one', async () => {
+    const bad = await call('POST', '/api/admin/emails/history', { brand: '../visibility' });
+    // Falls back to Visibility rather than reaching for a key named after junk.
+    expect(bad.status).toBe(200);
+    expect([...new Set(askedKeys)]).not.toContain('undefined');
+  });
 });

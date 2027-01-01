@@ -16,7 +16,7 @@ import type { Env } from '../types';
 import { ok, badRequest, serverError, unauthorized } from '../lib/response';
 import { execute, now, query, queryOne } from '../lib/db';
 import { recordVariantEngagement, incrementCampaignMetric } from '../lib/email';
-import { isUnsubscribeLink, recordOutcomes, type Outcome } from '../lib/email/outcomes';
+import { isUnsubscribeLink, itLeft, recordOutcomes, type Outcome } from '../lib/email/outcomes';
 import { upsertGrowthSignal } from '../lib/growth/signals';
 import { ensureWebhookAccess, accessDenied } from '../lib/access';
 import { logEvent } from '../lib/observability';
@@ -213,6 +213,15 @@ async function processBrevoEvent(env: Env, payload: BrevoWebhookPayload): Promis
       return ok({ processed: true, event, email: emailLower });
     }
 
+    // Before anything below cancels what is still waiting for this address: if we lost
+    // touch after sending, the email this is about still reads as waiting itself.
+    const outcome = ARRIVAL[event];
+    if (outcome) {
+      await recordOutcomes(env.DB, outcome, [{
+        sendId: correlation.sendId ?? null, messageId: correlation.providerMessageId ?? null, email: emailLower, at: ts,
+      }]).catch((err) => console.warn(`[Webhook:Brevo] could not record ${event}:`, err));
+    }
+
     switch (event) {
       case 'hard_bounce':
       case 'invalid_email':
@@ -244,13 +253,6 @@ async function processBrevoEvent(env: Env, payload: BrevoWebhookPayload): Promis
 
       default:
         console.log(`[Webhook:Brevo] Unknown event: ${event} for ${emailLower}`);
-    }
-
-    const outcome = ARRIVAL[event];
-    if (outcome) {
-      await recordOutcomes(env.DB, outcome, [{
-        sendId: correlation.sendId ?? null, messageId: correlation.providerMessageId ?? null, email: emailLower, at: ts,
-      }]).catch((err) => console.warn(`[Webhook:Brevo] could not record ${event}:`, err));
     }
 
     // Update daily deliverability counters for auto-pause checks
@@ -577,9 +579,10 @@ async function trackPositiveEvent(
       await execute(
         env.DB,
         `UPDATE email_sends
-            SET opened_at = COALESCE(opened_at, ?),
-                open_count = open_count + 1
-          WHERE id = ?`,
+            SET opened_at = COALESCE(opened_at, ?1),
+                open_count = open_count + 1,
+                ${itLeft('', '?1')}
+          WHERE id = ?2`,
         [ts, send.id],
       );
 
@@ -602,11 +605,12 @@ async function trackPositiveEvent(
       await execute(
         env.DB,
         `UPDATE email_sends
-            SET clicked_at = COALESCE(clicked_at, ?),
+            SET clicked_at = COALESCE(clicked_at, ?1),
                 click_count = click_count + 1,
-                opened_at = COALESCE(opened_at, ?)
-          WHERE id = ?`,
-        [ts, ts, send.id],
+                opened_at = COALESCE(opened_at, ?1),
+                ${itLeft('', '?1')}
+          WHERE id = ?2`,
+        [ts, send.id],
       );
 
       if (!isDefaultBrand(send.brand)) {

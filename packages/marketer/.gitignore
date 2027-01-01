@@ -1,3 +1,7 @@
 ﻿coverage/
 .dev.vars
 
+verified*.json
+
+# Outreach address data: real email addresses, never commit.
+outreach-data/

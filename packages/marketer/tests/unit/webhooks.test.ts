@@ -596,12 +596,13 @@ describe('webhooks — Brevo handler', () => {
       const raw = await env.KV_MARKETING.get('ab:variants:cold-outreach-step1');
       expect(raw).toBeTruthy();
       const data = JSON.parse(raw as string);
-      // Subject idx 2 should have been bumped (+2 for open)
+      // An open scores 2 for subject idx 2. The weight itself stays even until
+      // the variant has enough sends behind it to have a rate worth trusting.
       expect(data['subject:cold-outreach-step1']).toBeDefined();
-      expect(data['subject:cold-outreach-step1'][2]).toBeGreaterThanOrEqual(3); // base(1) + open(2)
+      expect(data['subject:cold-outreach-step1:score'][2]).toBe(2);
     });
 
-    it('records variant engagement on click with +5 weight', async () => {
+    it('scores a click against the variants it was shown', async () => {
       env.DB.onQuery(/FROM email_sends es\s+JOIN email_steps est/i, () => [
         { id: 99, template_key: 'cold-outreach-step2' },
       ]);
@@ -621,9 +622,9 @@ describe('webhooks — Brevo handler', () => {
       const raw = await env.KV_MARKETING.get('ab:variants:cold-outreach-step2');
       expect(raw).toBeTruthy();
       const data = JSON.parse(raw as string);
-      // Both subject and body index 0 should be bumped (+5 for click)
-      expect(data['subject:cold-outreach-step2'][0]).toBeGreaterThanOrEqual(6); // base(1) + click(5)
-      expect(data['body:cold-outreach-step2'][0]).toBeGreaterThanOrEqual(6);
+      // A click scores 5, against both the subject and the body shown.
+      expect(data['subject:cold-outreach-step2:score'][0]).toBe(5);
+      expect(data['body:cold-outreach-step2:score'][0]).toBe(5);
     });
 
     it('does not fail when no ab:send data exists for the email', async () => {

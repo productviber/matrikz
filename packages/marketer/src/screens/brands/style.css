@@ -44,6 +44,9 @@ main { padding: 28px clamp(16px, 4vw, 44px) 60px; max-width: 1240px; width: 100%
 .sends li { grid-template-columns: 190px minmax(0, 1fr) auto; }
 .emails a:hover { background: var(--bg); }
 .emails .subject { overflow-wrap: anywhere; }
+.emails .subject a, .emails .subject a:hover { display: inline; padding: 0; border: 0; background: none; color: var(--accent); text-decoration: underline; }
+.find input { flex: 1; width: auto; min-width: 0; margin: 0; }
+.more { margin-top: 34px; }
 
 .headline { font-size: 21px; font-weight: 600; line-height: 1.35; max-width: 34em; }
 .picker { flex: none; }
@@ -84,6 +87,7 @@ input, select, textarea { font: inherit; font-weight: 400; width: 100%; margin-t
 .tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border: 1px solid #b9c3cf; border-bottom: 0; border-radius: 6px 6px 0 0; background: var(--bg); }
 .tools button, .tools select { width: auto; margin: 0; padding: 4px 10px; font-size: 14px; font-weight: 500; }
 .canvas { display: block; width: 100%; height: 520px; border: 1px solid #b9c3cf; border-radius: 0 0 6px 6px; background: #fff; }
+textarea { display: block; resize: vertical; }
 textarea.canvas { margin: 0; font: 13px/1.5 ui-monospace, Consolas, monospace; resize: vertical; }
 .preview .canvas { border-radius: 6px; border-color: var(--line); }
 .bar { position: sticky; bottom: 0; background: var(--panel); border-top: 1px solid var(--line); margin: 20px -20px -20px; padding: 14px 20px; border-radius: 0 0 8px 8px; }

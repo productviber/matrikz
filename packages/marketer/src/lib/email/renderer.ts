@@ -1,9 +1,12 @@
 import type { Env } from '../../types';
-import { APP_URLS, EMAIL_CONFIG, EMAIL_STYLES, MESSAGES } from '../../constants';
+import { APP_URLS, EMAIL_CONFIG, EMAIL_STYLES, MESSAGES, unsubscribeUrl } from '../../constants';
 
 /**
  * Simple template renderer. Uses the edited copy when there is one, then R2, then
  * the built-in templates. Supports {{variable}} interpolation.
+ *
+ * Visibility's own emails only, so the unsubscribe link is Visibility's. Every
+ * other brand is composed by composeBrandEmail, which uses the brand's own.
  */
 export async function renderTemplate(
   env: Env,
@@ -11,12 +14,16 @@ export async function renderTemplate(
   vars: Record<string, unknown>,
   editedHtml?: string | null,
 ): Promise<string> {
+  const to = String(vars.to ?? '');
+  const footer = unsubscribeFooter(to);
+  const unsubUrl = APP_URLS.UNSUBSCRIBE(to);
+
   if (editedHtml) {
     const html = interpolate(withUnsubscribe(editedHtml), {
       ...vars,
       planIntro: planIntro(vars.plan),
-      unsubscribe: unsubscribeFooter(String(vars.to ?? '')),
-      unsubscribeUrl: APP_URLS.UNSUBSCRIBE(String(vars.to ?? '')),
+      unsubscribe: footer,
+      unsubscribeUrl: unsubUrl,
     });
     return injectUtmParams(html, templateKey, String(vars.campaignSlug ?? 'outreach'));
   }
@@ -27,7 +34,7 @@ export async function renderTemplate(
       const obj = await env.R2_ASSETS.get(`templates/${templateKey}.html`);
       if (obj) {
         let html = await obj.text();
-        html = interpolate(html, { ...vars, unsubscribe: unsubscribeFooter(String(vars.to ?? '')) });
+        html = interpolate(html, { ...vars, unsubscribe: footer });
         return injectUtmParams(html, templateKey, String(vars.campaignSlug ?? 'outreach'));
       }
     } catch {
@@ -40,7 +47,7 @@ export async function renderTemplate(
   let html = interpolate(template, {
     ...vars,
     planIntro: planIntro(vars.plan),
-    unsubscribe: unsubscribeFooter(String(vars.to ?? '')),
+    unsubscribe: footer,
   });
   return injectUtmParams(html, templateKey, String(vars.campaignSlug ?? 'outreach'));
 }
@@ -137,9 +144,16 @@ function planIntro(plan: unknown): string {
   return plan ? `You've just unlocked the <strong>${String(plan)}</strong> plan.` : 'Your account is ready.';
 }
 
-/** Unsubscribe footer appended to all email templates */
-export function unsubscribeFooter(to: string): string {
-  return `<p style="${EMAIL_STYLES.SMALL_PRINT}; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="${APP_URLS.UNSUBSCRIBE(to)}" style="color: #888;">${MESSAGES.email.unsubscribeText}</a></p>`;
+/**
+ * Unsubscribe footer appended to all email templates.
+ *
+ * `base` is the origin of the brand's own unsubscribe page. Left out, the link
+ * is Visibility's, which is what every email carried before brands could set
+ * their own — so Visibility's emails are untouched.
+ */
+export function unsubscribeFooter(to: string, base?: string): string {
+  const href = base ? unsubscribeUrl(base, to) : APP_URLS.UNSUBSCRIBE(to);
+  return `<p style="${EMAIL_STYLES.SMALL_PRINT}; margin-top: 32px; border-top: 1px solid #eee; padding-top: 12px;"><a href="${href}" style="color: #888;">${MESSAGES.email.unsubscribeText}</a></p>`;
 }
 
 const BUILT_IN_TEMPLATES: Record<string, string> = {

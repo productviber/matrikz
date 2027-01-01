@@ -5,9 +5,22 @@ compatibility_date = "2024-09-23"
 # Emails link to https://visibility.clodo.dev/unsubscribe. visibility-analytics
 # owns visibility.clodo.dev/*, so claim only that path. workers_dev must stay on
 # explicitly: declaring routes turns it off, and webhooks use that hostname.
+#
+# mail.tryklaros.com is the same for brands sending from tryklaros.com: their
+# unsubscribe page, on the domain their emails come from, rather than naming
+# clodo.dev in mail about something else (see brands.unsubscribe_base,
+# migration 0029). glitr.tryklaros.com cannot serve it — swarna-worker holds
+# that hostname as a custom domain, which takes the whole host — so this is a
+# hostname of our own on the same registrable domain.
+#
+# The whole host, not just /unsubscribe*: a reader who trims the link to see
+# whose domain it is would otherwise reach the zone's origin and a Cloudflare
+# error, on the domain their email came from. The worker answers instead.
+# Keep UNSUBSCRIBE_HOSTS below in step with these patterns.
 workers_dev = true
 routes = [
-  { pattern = "visibility.clodo.dev/unsubscribe*", zone_name = "clodo.dev" }
+  { pattern = "visibility.clodo.dev/unsubscribe*", zone_name = "clodo.dev" },
+  { pattern = "mail.tryklaros.com/*", zone_name = "tryklaros.com" }
 ]
 
 # ─── D1 Database (marketing-specific) ────────────────────────────────────────
@@ -56,6 +69,9 @@ FROM_EMAIL = "product@clodo.dev"
 FROM_NAME = "Alex from Clodo"
 ENVIRONMENT = "production"
 ALLOWED_ORIGIN = "https://visibility.clodo.dev"
+# Hostnames the routes above serve the unsubscribe page on, and so the only
+# values a brand's unsubscribe page may be set to. Add the route first.
+UNSUBSCRIBE_HOSTS = "visibility.clodo.dev,mail.tryklaros.com"
 PAYOUT_PROVIDER = "stub"
 GROWTH_AGENT_TIMEOUT_MS = "12000"
 GOVERNANCE_INGRESS_MODE = "observe"

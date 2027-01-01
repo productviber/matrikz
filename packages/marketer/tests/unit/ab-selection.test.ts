@@ -123,28 +123,23 @@ describe('recordVariantEngagement()', () => {
     expect(data['subject:cold-step1'][0]).toBe(1);
   });
 
-  it('bumps by 2 for open events', async () => {
-    await recordVariantEngagement(kv, 'cold-step1', 'subject', 0, 'send');
+  it('scores an open at 2, a click at 5 and a reply at 10', async () => {
     await recordVariantEngagement(kv, 'cold-step1', 'subject', 0, 'open');
-
-    const data = JSON.parse(await kv.get('ab:variants:cold-step1') ?? '{}');
-    expect(data['subject:cold-step1'][0]).toBe(3); // 1 (initial) + 0 (send) + 2 (open)
-  });
-
-  it('bumps by 5 for click events', async () => {
-    await recordVariantEngagement(kv, 'cold-step1', 'body', 0, 'send');
     await recordVariantEngagement(kv, 'cold-step1', 'body', 0, 'click');
+    await recordVariantEngagement(kv, 'cold-step1', 'subject', 1, 'reply');
 
     const data = JSON.parse(await kv.get('ab:variants:cold-step1') ?? '{}');
-    expect(data['body:cold-step1'][0]).toBe(6); // 1 + 0 + 5
+    expect(data['subject:cold-step1:score'][0]).toBe(2);
+    expect(data['body:cold-step1:score'][0]).toBe(5);
+    expect(data['subject:cold-step1:score'][1]).toBe(10);
   });
 
-  it('bumps by 10 for reply events (highest weight)', async () => {
-    await recordVariantEngagement(kv, 'cold-step1', 'subject', 0, 'send');
+  it('keeps an even weight until a variant has sends behind it', async () => {
+    // A reaction on its own says nothing about a rate.
     await recordVariantEngagement(kv, 'cold-step1', 'subject', 0, 'reply');
 
     const data = JSON.parse(await kv.get('ab:variants:cold-step1') ?? '{}');
-    expect(data['subject:cold-step1'][0]).toBe(11); // 1 + 0 + 10
+    expect(data['subject:cold-step1'][0]).toBe(1);
   });
 
   it('tracks multiple variants independently', async () => {
@@ -152,18 +147,17 @@ describe('recordVariantEngagement()', () => {
     await recordVariantEngagement(kv, 'cold-step1', 'subject', 1, 'reply');
 
     const data = JSON.parse(await kv.get('ab:variants:cold-step1') ?? '{}');
-    expect(data['subject:cold-step1'][0]).toBe(3);  // 1 + 2
-    expect(data['subject:cold-step1'][1]).toBe(11); // 1 + 10
+    expect(data['subject:cold-step1:score'][0]).toBe(2);
+    expect(data['subject:cold-step1:score'][1]).toBe(10);
   });
 
-  it('expands array for out-of-order variant indices', async () => {
+  it('expands arrays for out-of-order variant indices', async () => {
     await recordVariantEngagement(kv, 'cold-step1', 'subject', 3, 'open');
 
     const data = JSON.parse(await kv.get('ab:variants:cold-step1') ?? '{}');
-    // Should have slots 0-3, with 0-2 initialized to 1
     expect(data['subject:cold-step1'].length).toBe(4);
-    expect(data['subject:cold-step1'][0]).toBe(1); // padding
-    expect(data['subject:cold-step1'][3]).toBe(3); // 1 + 2 (open)
+    expect(data['subject:cold-step1'][0]).toBe(1);
+    expect(data['subject:cold-step1:score'][3]).toBe(2);
   });
 });
 
@@ -204,12 +198,14 @@ describe('engagement → selection convergence', () => {
   it('variant with more replies gets selected more often', async () => {
     const kv = createMockKV();
 
-    // Simulate variant 0 getting replies, variant 1 getting sends only
-    for (let i = 0; i < 5; i++) {
-      await recordVariantEngagement(kv, 'test-seq', 'subject', 0, 'reply');
+    // Both shown the same number of times; only variant 0 earns replies. The
+    // weight is a rate, so equal exposure is what makes the comparison fair.
+    for (let i = 0; i < 40; i++) {
+      await recordVariantEngagement(kv, 'test-seq', 'subject', 0, 'send');
+      await recordVariantEngagement(kv, 'test-seq', 'subject', 1, 'send');
     }
     for (let i = 0; i < 5; i++) {
-      await recordVariantEngagement(kv, 'test-seq', 'subject', 1, 'send');
+      await recordVariantEngagement(kv, 'test-seq', 'subject', 0, 'reply');
     }
 
     const weights = await loadVariantWeights(kv, 'test-seq');
