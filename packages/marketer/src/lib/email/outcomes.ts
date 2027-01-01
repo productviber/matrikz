@@ -33,6 +33,17 @@ export interface OutcomeReport {
   at: number;
 }
 
+/**
+ * What to set on an email that something was reported about. Whatever we had
+ * noted, the report proves that it left. Without this, one that went out just
+ * before we lost touch still reads as waiting, and would be sent again.
+ *
+ * `row` is what the table is called in the statement, with its dot, or nothing.
+ */
+export const itLeft = (row: string, reportedAt: string) => `status = '${EMAIL_STATUS.SENT}',
+              error = CASE WHEN ${row}status = '${EMAIL_STATUS.SENT}' THEN ${row}error END,
+              sent_at = COALESCE(${row}sent_at, ${reportedAt})`;
+
 /** Note an outcome on the emails it is about. Returns how many were found. */
 export async function recordOutcomes(db: Env['DB'], outcome: Outcome, reports: OutcomeReport[]): Promise<number> {
   // The earliest report for each email. The address is part of the match, so that a
@@ -54,7 +65,7 @@ export async function recordOutcomes(db: Env['DB'], outcome: Outcome, reports: O
     if (rows.length === 0) continue;
     const result = await execute(
       db,
-      `UPDATE email_sends AS es SET ${SET[outcome]}
+      `UPDATE email_sends AS es SET ${SET[outcome]}, ${itLeft('es.', 'report.at')}
          FROM (SELECT value ->> 0 AS id, value ->> 1 AS email, value ->> 2 AS at FROM json_each(?)) AS report
         WHERE es.${column} = report.id AND lower(es.contact_email) = report.email`,
       [JSON.stringify(rows)],

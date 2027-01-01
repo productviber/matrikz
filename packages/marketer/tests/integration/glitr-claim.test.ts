@@ -214,6 +214,21 @@ describe('a claimed listing', () => {
     expect(await event('shop.listing_published', 'shop@example.com')).toMatchObject({ enrolled: 0, reason: 'already_claimed' });
   });
 
+  it('never goes to an address we blacklisted, however often it is handed over', async () => {
+    const list = (email: string) => db.run(`INSERT INTO suppression_list (email, reason, source) VALUES (?, 'manual', 'admin')`, email);
+    await event('shop.listing_published', 'queued@example.com');
+    await event('shop.listing_published', 'good@example.org', PAGE.replace('bis-1', 'bis-2'));
+    await list('queued@example.com');
+    await list('new@example.com');
+    expect(await event('shop.listing_published', 'New@Example.com', PAGE.replace('bis-1', 'bis-3'))).toMatchObject({ enrolled: 0, reason: 'do_not_contact' });
+    await db.run(`UPDATE email_sends SET scheduled_at = 0`);
+    expect(await processDueEmails(env, 50, { force: true })).toBe(1);
+    expect(sent.map((e) => e.to[0].email)).toEqual(['good@example.org']);
+    expect(await mail('queued@example.com')).toEqual(['cancelled']);
+    // Cancelling alone would let it be queued again: only waiting and sent emails count as "already enrolled".
+    expect(await event('shop.listing_published', 'queued@example.com')).toMatchObject({ enrolled: 0, reason: 'do_not_contact' });
+  });
+
   it('counts as joined only when it was claimed after the invitation', async () => {
     await event('shop.listing_published', 'shop@example.com');
     await event('shop.listing_published', 'quiet@example.org', PAGE.replace('bis-1', 'bis-2'));
@@ -255,7 +270,7 @@ describe('a claimed listing', () => {
       await past({ arrived: 18, bounced: 2 });
       expect(await run()).toBe(0);
       expect(await mail('next@example.com')).toEqual(['scheduled']);
-      expect(await held()).toEqual({ reason: 'bounces', sent: 20, count: 2 });
+      expect(await held()).toEqual({ reason: 'bounces', sent: 20, count: 2, confirmedMayGo: true });
     });
 
     it('lets them go at 5% or less, and before there is enough to judge', async () => {

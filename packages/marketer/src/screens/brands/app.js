@@ -34,6 +34,7 @@
     'share.engaged': 'When someone reads a shared report',
     'share.cta_clicked': 'When someone clicks through from a shared report',
     'share.converted': 'When a shared report brings in a customer',
+    'shop.listing_published': 'When a shop’s page goes online (an invitation)',
   };
   const NEW_SERIES_EVENTS = Object.keys(EVENTS).slice(0, 6);
   const STATUS = {
@@ -52,6 +53,15 @@
       ?? [send.status, ''];
   }
   const PEOPLE = { prospect: 'Prospects', engaged: 'Engaged', lead: 'Leads', trial: 'On trial', customer: 'Customers', churned: 'Cancelled' };
+  /** Why an address is on the do-not-email list: as a sentence, and after a number. */
+  const LISTED = {
+    unsubscribed: ['Asked not to be emailed', 'asked not to be emailed'],
+    spam_complaint: ['Reported an email as spam', 'reported an email as spam'],
+    hard_bounce: ['Refused our mail', 'refused our mail'],
+    manual: ['Added by us', 'added by us'],
+  };
+  /** Pages that are not a brand. No brand can take one of these names. */
+  const PAGES = ['new', 'do-not-email'];
   const FIELDS = {
     name: ['Brand name', ''],
     senderName: ['Sender name', 'Who the email is from, such as “Robin at Beeline”.'],
@@ -61,7 +71,7 @@
     appUrl: ['App or dashboard', 'Leave blank to use the home page.'],
     pricingUrl: ['Pricing page', 'Leave blank to use the home page.'],
     unsubscribeBase: ['Unsubscribe page', 'The address serving the way out, best on the domain the emails come from. Blank uses visibility.clodo.dev, which in a brand’s email names a domain the reader has never dealt with. It must be a host this worker answers on — see its routes.'],
-    dailySendLimit: ['Emails a day', 'The most this brand sends in a day, counting every sequence. Blank means no limit, which suits mail one person is waiting for and not a send to thousands at once. Anything over it waits for the next day, oldest first.'],
+    dailySendLimit: ['Emails a day', 'The most this brand sends in a day, counting every sequence. Blank means no limit, which suits mail one person is waiting for and not a send to thousands at once. Anything over it waits for the next day, oldest first. Invitations to listed shops are spread over the day, and stop at 50 a day when this is blank.'],
     signOff: ['Sign-off', 'The last line of each email.'],
   };
   const LABELS = {
@@ -265,12 +275,13 @@
     try {
       const { brands, origin } = await api('GET', '');
       const brand = brands.find((candidate) => candidate.slug === slug);
-      if (!slug || (!brand && slug !== 'new')) {
+      if (!slug || (!brand && !PAGES.includes(slug))) {
         route = link(brands[0].slug);
         history.replaceState(null, '', route);
         return render();
       }
       const content = slug === 'new' ? newBrandPage()
+        : slug === 'do-not-email' ? await doNotEmailPage(section)
         : section === 'emails' && item ? await emailPage(brand, item)
           : section === 'new-series' ? newSeriesPage(brand)
             : await brandPage(brand, section, origin);
@@ -294,7 +305,8 @@
       h('strong', {}, 'Brands'),
       brands.map((brand) => h('a', { href: link(brand.slug), 'aria-current': brand.slug === current && 'page' },
         brand.name, tag(...STATUS[brand.status]))),
-      h('a', { href: '#/new', 'aria-current': current === 'new' && 'page' }, 'Add a brand'),
+      h('a', { href: link('new'), 'aria-current': current === 'new' && 'page' }, 'Add a brand'),
+      h('a', { href: link('do-not-email'), 'aria-current': current === 'do-not-email' && 'page' }, 'Do-not-email list'),
       !BASE && h('button', { type: 'button', class: 'plain end', onclick: signOut }, 'Sign out'));
   }
 
@@ -403,11 +415,13 @@
       onchange() { period = picker.value; render(); },
     }, PERIODS.map(([value, label]) => h('option', { value }, label)));
     picker.value = period;
+    const trouble = results.trouble && h('div', { class: 'notice' }, troubleText(results.trouble));
 
     if (totals.sent === 0) {
-      return h('section', { class: 'panel tight' },
-        h('div', { class: 'row spread' }, h('h2', {}, period === '0' ? 'Nothing sent yet' : 'Nothing sent in this period'), h('div', { class: 'picker' }, picker)),
-        h('p', { class: 'muted' }, 'Once emails go out, this shows how many arrive, get opened and lead to a signup.'));
+      return h('div', { class: 'stack' }, trouble,
+        h('section', { class: 'panel tight' },
+          h('div', { class: 'row spread' }, h('h2', {}, period === '0' ? 'Nothing sent yet' : 'Nothing sent in this period'), h('div', { class: 'picker' }, picker)),
+          h('p', { class: 'muted' }, 'Once emails go out, this shows how many arrive, get opened and lead to a signup.')));
     }
 
     // Each step is compared with the one it depends on, not with everything sent.
@@ -421,7 +435,7 @@
     ].filter(Boolean);
     const inbox = brand.settings.replyTo ?? brand.sender?.email;
 
-    return h('div', { class: 'stack' },
+    return h('div', { class: 'stack' }, trouble,
       h('section', { class: 'panel stack' },
         h('div', { class: 'row spread' },
           h('p', { class: 'headline' },
@@ -442,19 +456,68 @@
           results.optedOut > 0 && h('li', {}, `${count(results.optedOut, 'person', 'people')} asked not to be emailed again.`),
           !results.repliesCounted && inbox && h('li', {}, `Replies go to ${inbox} and are not counted here.`),
           results.unreported > 0 && results.historyLoaded && h('li', {}, `Brevo has no record of ${count(results.unreported, 'email')}, so percentages leave ${results.unreported === 1 ? 'it' : 'them'} out.`))),
+      results.reacted?.length > 0 && reactedPanel(results.reacted),
       results.invitesHeld && h('div', { class: 'notice' }, heldText(results.invitesHeld)),
+      results.invitesWaiting && waitingPanel(results.invitesWaiting, results.invitesHeld),
       results.unreported > 0 && !results.historyLoaded && historyNotice(results.unreported),
-      known >= 50 && totals.refused / known > 0.05 && h('div', { class: 'notice' },
+      // The invitations' own notice has said it already.
+      !results.invitesHeld && known >= 50 && totals.refused / known > 0.05 && h('div', { class: 'notice' },
         `${share(totals.refused, known)} of emails did not arrive. Above 5%, mail services start to treat a sender as spam, so check the addresses before sending more.`),
       results.series.map((series) => seriesResults(brand, series)),
       // First load what Brevo knows, or there is little to copy.
       results.copiedAt !== undefined && (results.historyLoaded || results.unreported === 0) && copilotCopy(results.copiedAt));
   }
 
-  function heldText({ reason, sent, count: n }) {
+  /** Brevo takes none of this brand's mail. No email is lost, but someone may have to act. */
+  function troubleText({ at, status, message }) {
+    const what = {
+      400: 'Brevo does not accept this brand’s sender address',
+      401: 'Brevo does not accept this brand’s key, or the key is missing',
+      402: 'The Brevo account has no credits left, or is not activated yet',
+      403: 'Brevo does not let this account send',
+      429: 'Brevo asked us to slow down',
+    }[status] ?? 'Brevo is not working at the moment';
+    const said = /"message":\s*"([^"]+)"/.exec(message)?.[1];
+    return `${what}. This brand’s emails are waiting, and none is lost. We last tried ${dateText(at)}, and try again every half hour.${said ? ` Brevo’s own words: “${said}”.` : ''}`;
+  }
+
+  function heldText({ reason, sent, count: n, confirmedMayGo }) {
     if (reason === 'no_reports') return `Invitations are on hold. ${count(n, 'was', 'were')} sent more than a day ago and Brevo has not said whether any arrived. Check that Brevo’s webhook is set up for this brand.`;
-    const why = reason === 'bounces' ? 'did not arrive' : 'were reported as spam';
-    return `Invitations are on hold: ${n} of the ${sent} sent in the last 7 days ${why}. They stay queued and start again as those days pass. Check the addresses before then.`;
+    const why = reason === 'bounces' ? 'did not arrive' : n === 1 ? 'was reported as spam' : 'were reported as spam';
+    const what = `${n} of the ${sent} invitations sent in the last 7 days ${why}`;
+    return confirmedMayGo
+      ? `${what}. Until those days have passed, only addresses known to exist get an invitation. The others stay queued.`
+      : `Invitations are on hold: ${what}. They stay queued and start again as those days pass.`;
+  }
+
+  function waitingPanel({ count: waiting, confirmed, perDay, hours }, held) {
+    const days = Math.ceil(waiting / perDay);
+    const unchecked = waiting - confirmed;
+    return h('section', { class: 'panel tight' },
+      h('h2', {}, `${count(waiting, 'invitation')} still to go`),
+      h('p', {}, `Up to ${perDay} leave each day, spread between ${hours.from}:00 and ${hours.to}:00 ${hours.place} time.`,
+        !held && ` At that pace the last one goes in about ${count(days, 'day')}.`),
+      h('p', { class: 'muted' }, unchecked === 0 ? 'Every one of these addresses is known to exist.'
+        : confirmed === 0 ? 'None of these addresses is known to exist yet. Once they have been checked, those that do go first.'
+          : `${count(confirmed, 'address is', 'addresses are')} known to exist and go first. The other ${unchecked.toLocaleString()} have not been confirmed.`));
+  }
+
+  /** The people behind the numbers. Someone who clicked is worth more than a percentage. */
+  function reactedPanel(people) {
+    return h('section', { class: 'panel' },
+      h('h2', {}, 'Who opened, clicked or replied'),
+      h('p', { class: 'muted' }, 'Start with those who replied or clicked: a personal message to them is the most likely to get an answer.'),
+      h('ul', { class: 'emails sends' }, people.map((person) => {
+        const did = person.repliedAt ? ['Replied', person.repliedAt] : person.clickedAt ? ['Clicked', person.clickedAt] : ['Opened', person.openedAt];
+        return h('li', {},
+          h('span', { class: 'when muted small' }, dateText(did[1])),
+          h('span', { class: 'tight' },
+            h('div', { class: 'subject' },
+              person.page ? h('a', { href: person.page, target: '_blank', rel: 'noopener noreferrer' }, person.name ?? person.page) : person.name ?? person.email,
+              person.place && `, ${person.place}`),
+            h('div', { class: 'subject small' }, h('a', { href: `mailto:${person.email}` }, person.email))),
+          h('span', { class: 'row' }, ['lead', 'trial', 'customer'].includes(person.status) && tag('Signed up', 'good'), tag(did[0], did[0] === 'Opened' ? '' : 'good')));
+      })));
   }
 
   function historyNotice(unreported) {
@@ -543,6 +606,26 @@
 
   // ─── Activity ─────────────────────────────────────────────────────────────
 
+  /** Why an email did not go out, in words. What the server wrote is for its log. */
+  function reasonText(error) {
+    const [, reason, tries] = /^(.*?)(?: \(try (\d+)\))?$/s.exec(error);
+    return tries ? `${plainReason(reason)}. We try again soon.` : plainReason(reason);
+  }
+
+  function plainReason(error) {
+    const unfilled = [...error.matchAll(PLACEHOLDER)].map((match) => (LABELS[match[1]] ?? words(match[1])).toLowerCase());
+    if (unfilled.length > 0) return `We don’t have what this email needs: ${unfilled.join(', ')}`;
+    if (/^Brevo did not answer|^Brevo API error 5/.test(error)) return 'Brevo was not working';
+    const provider = /^Brevo API error (\d+)/.exec(error);
+    if (provider) return /email is not valid/.test(error) ? 'Brevo says this address is not valid' : `Brevo did not take it (error ${provider[1]})`;
+    if (/^mx_verification_failed/.test(error)) return 'Its domain takes no mail';
+    if (/^manual_cancel/.test(error)) return 'Cancelled by hand';
+    if (/D1_ERROR|^KV |subrequest|network|timed? ?out/i.test(error)) return 'Something failed on our side';
+    const known = { suppressed: 'On the do-not-email list', bounced_before: 'Its mail server has refused us before' }[error];
+    // A sentence gets its capital, a domain at the start of one does not.
+    return known ?? (/^\S+\.\S/.test(error) ? error : error.charAt(0).toUpperCase() + error.slice(1));
+  }
+
   /** The subject as sent. One with gaps was never sent, so its name says more. */
   function subjectOrName(send) {
     const usable = send.subject && send.subject !== send.template_key && !send.subject.includes('{{');
@@ -565,7 +648,7 @@
           h('span', { class: 'tight' },
             h('div', { class: 'subject' }, send.contact_email),
             h('div', { class: 'subject muted small' }, subjectOrName(send)),
-            send.error && !send.sent_at && h('div', { class: 'subject small' }, send.error === 'suppressed' ? 'On the do-not-contact list' : send.error)),
+            send.error && !send.sent_at && h('div', { class: 'subject small' }, reasonText(send.error))),
           tag(text, tone));
       })));
   }
@@ -690,7 +773,8 @@
         async onsubmit(event) {
           event.preventDefault();
           const slug = slugify(inputs.name.value);
-          if (slug.length < 2 || slug === 'new') return toast('Please use a longer name, with letters or numbers.', true);
+          if (slug.length < 2) return toast('Please use a longer name, with letters or numbers.', true);
+          if (PAGES.includes(slug)) return toast('That name is taken by a page here. Please use another.', true);
           save.disabled = true;
           try {
             const filled = Object.entries(inputs).map(([name, input]) => [name, input.value.trim()]).filter(([, value]) => value);
@@ -705,6 +789,92 @@
       },
       h('div', { class: 'fields' }, labels), slugHint, h('div', {}, save)),
     ];
+  }
+
+  // ─── The do-not-email list ────────────────────────────────────────────────
+
+  const LIST_API = '/api/admin/do-not-email';
+
+  async function doNotEmailPage(search = '') {
+    const list = await request('GET', `${LIST_API}?limit=100&search=${encodeURIComponent(search)}`);
+    const kinds = Object.entries(list.counts).map(([reason, n]) => `${n.toLocaleString()} ${LISTED[reason]?.[1] ?? words(reason).toLowerCase()}`);
+    return [
+      h('div', { class: 'tight' },
+        h('h1', {}, 'Do-not-email list'),
+        h('p', { class: 'muted' }, `No brand emails anyone on this list. ${list.total === 0 ? 'It is empty.' : `It has ${count(list.total, 'address', 'addresses')}: ${kinds.join(', ')}.`}`)),
+      addToListForm(),
+      h('section', { class: 'panel' },
+        searchForm(search),
+        list.entries.length === 0
+          ? h('p', { class: 'muted' }, search ? `Nothing on the list matches “${search}”, so it can be emailed.` : 'Nobody is on it yet.')
+          : h('ul', { class: 'emails sends' }, list.entries.map((entry) => h('li', {},
+            h('span', { class: 'when muted small' }, dateText(entry.addedAt)),
+            h('span', { class: 'tight' },
+              h('div', { class: 'subject' }, entry.email),
+              h('div', { class: 'subject muted small' }, `${LISTED[entry.reason]?.[0] ?? words(entry.reason)}${entry.why ? `: ${entry.why}` : ''}`)),
+            entry.canRemove ? takeOffButton(entry.email) : h('span', {})))),
+        list.matching > list.entries.length && h('p', { class: 'muted small more' }, `Showing the latest ${list.entries.length} of ${list.matching.toLocaleString()}. Search to find the others.`)),
+    ];
+  }
+
+  function searchForm(search) {
+    const input = h('input', { type: 'search', value: search, placeholder: 'An address or a domain', 'aria-label': 'Search the list' });
+    return h('form', {
+      class: 'row find',
+      onsubmit(event) {
+        event.preventDefault();
+        const wanted = input.value.trim();
+        // Not go(), which would throw away addresses typed above but not added yet.
+        if (wanted === search) return;
+        location.hash = wanted ? link('do-not-email', encodeURIComponent(wanted)) : link('do-not-email');
+      },
+    }, input, h('button', {}, 'Search'));
+  }
+
+  function addToListForm() {
+    const emails = h('textarea', { rows: 3, required: true, placeholder: 'name@example.com' });
+    const why = h('input', { maxlength: 200, placeholder: 'Closed down' });
+    const save = h('button', { class: 'primary' }, 'Add to the list');
+    return h('form', {
+      class: 'panel stack',
+      oninput() { unsaved = true; },
+      async onsubmit(event) {
+        event.preventDefault();
+        save.disabled = true;
+        try {
+          const done = await request('POST', LIST_API, { emails: emails.value, why: why.value });
+          toast([
+            `${count(done.added, 'address', 'addresses')} added.`,
+            done.alreadyListed > 0 && `${done.alreadyListed} already on the list.`,
+            done.cancelled > 0 && `${count(done.cancelled, 'waiting email')} cancelled.`,
+            done.notAddresses.length > 0 && `Not an address: ${done.notAddresses.slice(0, 3).join(', ')}.`,
+          ].filter(Boolean).join(' '));
+          go(link('do-not-email'));
+        } catch (error) {
+          toast(error.message, true);
+          save.disabled = false;
+        }
+      },
+    },
+    h('h2', {}, 'Add someone'),
+    h('div', { class: 'fields' },
+      h('label', {}, 'Addresses', emails, h('span', { class: 'muted small' }, 'One or many, as you have them. Emails already waiting for them are cancelled.')),
+      h('label', {}, 'Why', why, h('span', { class: 'muted small' }, 'Optional. A note for whoever looks here later.'))),
+    h('div', {}, save));
+  }
+
+  function takeOffButton(email) {
+    return button('Take off', async () => {
+      const sure = await ask({
+        title: `Take ${email} off the list?`,
+        text: 'Every brand may then email this address again. Emails that were cancelled stay cancelled.',
+        confirm: 'Take off the list', danger: true,
+      });
+      if (!sure) return;
+      await request('POST', `${LIST_API}/remove`, { email });
+      toast(`${email} is off the list.`);
+      await render();
+    }, 'plain');
   }
 
   // ─── Connection ───────────────────────────────────────────────────────────

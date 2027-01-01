@@ -28,6 +28,53 @@ interface SendWithProviderOptions {
   brandSlug?: string;
 }
 
+/** Without a limit, a provider that hangs would hold up everyone's mail. */
+const ANSWER_WITHIN_MS = 30_000;
+
+/** The provider did not take an email. */
+export class ProviderError extends Error {
+  /** `status` is the HTTP status, or 0 for no answer at all. */
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = 'ProviderError';
+  }
+
+  /**
+   * What its answer is about, which decides what becomes of the email.
+   *
+   *   account  us: no valid key or sender, no credits, suspended, too many at once.
+   *            Any other email would fare the same.
+   *   address  the person's address, which it would turn down again
+   *   email    something else about this one
+   *   unclear  it broke down on the way. The email may have left: Brevo once
+   *            answered 522, and later reported that very email as bounced.
+   */
+  get about(): 'account' | 'address' | 'email' | 'unclear' {
+    if (this.status === 0 || this.status >= 500) return 'unclear';
+    if ([401, 402, 403, 429].includes(this.status) || /not_enough_credits|account_under_validation|permission_denied|\bsender\b/i.test(this.message)) return 'account';
+    // Brevo says "email is not valid in to", SendGrid names the field.
+    return /\bin to\b|personalizations\.\d+\.to\b/.test(this.message) ? 'address' : 'email';
+  }
+}
+
+async function handOver(provider: string, url: string, headers: Record<string, string>, payload: unknown): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': CONTENT_TYPE_JSON },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(ANSWER_WITHIN_MS),
+    });
+  } catch (err) {
+    throw new ProviderError(`${provider} did not answer: ${err instanceof Error ? err.message : err}`, 0);
+  }
+  if (!res.ok) {
+    throw new ProviderError(`${provider} API error ${res.status}: ${await res.text().catch(() => '')}`, res.status);
+  }
+  return res;
+}
+
 export interface ProviderSendResult {
   /** Provider-returned message id (Brevo `messageId`, SendGrid `X-Message-Id`). May be null if the API didn't return one. */
   messageId: string | null;
@@ -76,9 +123,10 @@ export async function sendWithProvider(
   const provider = env.EMAIL_PROVIDER ?? EMAIL_CONFIG.DEFAULT_PROVIDER;
   const apiKey = options?.brandSlug ? emailApiKeyFor(env, options.brandSlug) : env.EMAIL_API_KEY;
   if (!apiKey) {
-    throw new Error(
+    throw new ProviderError(
       `No provider key for ${options?.brandSlug ?? 'this email'}. Set EMAIL_API_KEY, or ` +
       `EMAIL_API_KEY_${(options?.brandSlug ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '_')} for a brand sending from its own account.`,
+      401,
     );
   }
 
@@ -93,7 +141,7 @@ export async function sendWithProvider(
     return sendViaSendGrid(env, to, subject, body, apiKey, options);
   }
 
-  return { messageId: null };
+  throw new ProviderError(`Unknown email provider "${provider}". EMAIL_PROVIDER can be brevo or sendgrid.`, 401);
 }
 
 async function sendViaBrevo(
@@ -140,19 +188,7 @@ async function sendViaBrevo(
     payload.headers = headers;
   }
 
-  const res = await fetch(EMAIL_CONFIG.BREVO_API_URL, {
-    method: 'POST',
-    headers: {
-      [EMAIL_CONFIG.BREVO_AUTH_HEADER]: apiKey,
-      'Content-Type': CONTENT_TYPE_JSON,
-    },
-    body: JSON.stringify(payload),
-  });
-
-  if (!res.ok) {
-    const errBody = await res.text();
-    throw new Error(`Brevo API error ${res.status}: ${errBody}`);
-  }
+  const res = await handOver('Brevo', EMAIL_CONFIG.BREVO_API_URL, { [EMAIL_CONFIG.BREVO_AUTH_HEADER]: apiKey }, payload);
 
   // Brevo returns `{ "messageId": "<abc@smtp-relay.sendinblue.com>" }` on success.
   let messageId: string | null = null;
@@ -192,27 +228,15 @@ async function sendViaSendGrid(
   if (options?.sendId != null) customArgs.vm_send_id = String(options.sendId);
   if (options?.templateKey) customArgs.vm_template_key = options.templateKey;
 
-  const res = await fetch(EMAIL_CONFIG.SENDGRID_API_URL, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': CONTENT_TYPE_JSON,
-    },
-    body: JSON.stringify({
-      personalizations: [{ to: [{ email: to }] }],
-      from: { email: options?.sender?.email ?? env.FROM_EMAIL, name: options?.sender?.name ?? env.FROM_NAME },
-      reply_to: options?.sender?.replyTo ? { email: options.sender.replyTo } : undefined,
-      subject,
-      content: [{ type: EMAIL_CONFIG.SENDGRID_CONTENT_TYPE, value: html }],
-      headers,
-      custom_args: Object.keys(customArgs).length > 0 ? customArgs : undefined,
-    }),
+  const res = await handOver('SendGrid', EMAIL_CONFIG.SENDGRID_API_URL, { Authorization: `Bearer ${apiKey}` }, {
+    personalizations: [{ to: [{ email: to }] }],
+    from: { email: options?.sender?.email ?? env.FROM_EMAIL, name: options?.sender?.name ?? env.FROM_NAME },
+    reply_to: options?.sender?.replyTo ? { email: options.sender.replyTo } : undefined,
+    subject,
+    content: [{ type: EMAIL_CONFIG.SENDGRID_CONTENT_TYPE, value: html }],
+    headers,
+    custom_args: Object.keys(customArgs).length > 0 ? customArgs : undefined,
   });
-
-  if (!res.ok) {
-    const errBody = await res.text();
-    throw new Error(`SendGrid API error ${res.status}: ${errBody}`);
-  }
 
   const messageId = res.headers.get('X-Message-Id');
   return { messageId: messageId ?? null };

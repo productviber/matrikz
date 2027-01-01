@@ -17,6 +17,7 @@ import { LISTING_INVITE, getBrandContact, invitedToListing, isListingClaimed, sa
 import { getBrandRow } from '../lib/brands';
 import { now, queryOne } from '../lib/db';
 import { cancelPendingEmails, enrollInSequences } from '../lib/email';
+import { findAddressProblem, listBadAddress } from '../lib/email/address-check';
 import { badRequest, json, notFound, ok } from '../lib/response';
 import { isSuppressed } from '../lib/suppression';
 import { isUnsubscribed } from '../routes/gdpr';
@@ -111,7 +112,7 @@ async function applyEvent(
   event: string,
   email: string,
   data: Record<string, unknown>,
-): Promise<{ status: ContactStatus | null; enrolled: number; reason?: string }> {
+): Promise<{ status: ContactStatus | null; enrolled: number; reason?: string; detail?: string }> {
   const contact = await getBrandContact(env, brand, email);
   const doNotContact = await isUnsubscribed(env, email) || await isSuppressed(env.DB, email);
 
@@ -127,6 +128,17 @@ async function applyEvent(
     const status = contact?.status ?? null;
     if (status && status !== 'prospect') return { status, enrolled: 0, reason: 'already_known' };
     if (listingUrl && await isListingClaimed(env, brand, listingUrl)) return { status, enrolled: 0, reason: 'already_claimed' };
+  }
+
+  // Mail nobody asked for only goes to an address that can take it. One already on the list needs no second look.
+  if (!doNotContact && (event === LISTING_INVITE || event.startsWith('outbound.'))) {
+    const problem = data.mailbox === 'dead'
+      ? { why: 'its mail server says there is no such mailbox', forGood: true }
+      : await findAddressProblem(env, email);
+    if (problem) {
+      if (problem.forGood) await listBadAddress(env, email, problem.why, data.mailbox === 'dead' ? 'mailbox_check' : 'address_check');
+      return { status: contact?.status ?? null, enrolled: 0, reason: 'bad_address', detail: problem.why };
+    }
   }
 
   // Keep what earlier events said, so a later email can still use the name given at signup.

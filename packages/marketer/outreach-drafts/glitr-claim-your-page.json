@@ -8,17 +8,27 @@
     "Placeholders from the event: shopName, city, listingUrl, otherListings.",
     "unsubscribeUrl is supplied by the brand.",
     "",
-    "{{city}} appears twice on purpose. 441 of the 9,272 addresses answer for more",
+    "{{city}} is in the first line on purpose. 441 of the 9,272 addresses answer for more",
     "than one listing and one answers for 48, so the city is the only thing in the",
     "text that says which shop is meant.",
     "",
     "Every claim here holds up to the reader. The praise is aimed at the BIS",
     "hallmark, which the shop genuinely earned, not at having been selected for",
     "Glitr -- every BIS-registered jeweller has a page, so a claim of selection",
-    "would be false. 'live, indexed' is verified per recipient by",
+    "would be false. 'live' is verified per recipient by",
     "scripts/glitr-push-contacts.mjs, which fetches the page before pushing.",
-    "'speaks for you' deliberately promises no ranking, which we cannot promise."
+    "It must not say 'indexed': Glitr keeps a shop page out of Google until it",
+    "has three facts or its owner has claimed it (INDEX_SHOP_SQL in",
+    "swarna-worker/src/pages.mjs), and most of these pages have neither.",
+    "'once you claim it, Google can list it' follows from the same rule, and",
+    "promises no ranking. On 2026-12-31 claiming was what opened the page for 826 of",
+    "the 880 shops waiting, and the other 54 could be listed already. It is untrue",
+    "for a second licence at one address, whose page points to the first: none were",
+    "waiting, so check new batches.",
+    "",
+    "The page has its own 'Claim this shop' button. Claims made there are reported",
+    "back here, replies are not."
   ],
   "subject": "{{shopName}} is listed on Glitr",
-  "html": "<p>Hello,</p>\n<p>Congratulations &mdash; {{shopName}}, {{city}}, now has its own page on Glitr.</p>\n<p>Glitr is India's directory of BIS hallmark jewellers, and that mark is everything. It is earned. It is audited. Not every jeweller in this country carries it, and the ones who do have spent years building exactly the trust a buyer is looking for when she walks in to spend six months of savings on one piece.</p>\n<p>Your page is live, indexed, and working for you right now:</p>\n<p><a href=\"{{listingUrl}}\">{{listingUrl}}</a></p>\n<p>We built it from publicly available information. It is accurate as far as it goes &mdash; but it is not yet in your words, with your photographs, your timings, your collections. Nobody can write {{shopName}} the way you can.</p>\n<p>Reply to this email and we will send you a link to claim it. It takes a minute and it costs nothing. Unclaimed pages stay exactly as we found them &mdash; and when someone in {{city}} goes looking for a hallmark jeweller, this page is what speaks for you.</p>\n<p>{{signOff}}</p>\n<p style=\"color:#888;font-size:12px\">Tamyla Technology Ventures LLP, Olympia Cyberspace, Chennai 600032, India<br>You are receiving this because this address is published as the contact for {{shopName}}.</p>"
+  "html": "<p>Hello,</p>\n<p>Have you seen the page for {{shopName}}, {{city}}, on Glitr? We built it from public information, so please check that we got your details right:</p>\n<p><a href=\"{{listingUrl}}\">{{listingUrl}}</a></p>\n<p>Reply to this email and we will send you a link to claim it, or press &ldquo;Claim this shop&rdquo; on the page itself. It takes a minute and it costs nothing, and once you claim it, Google can list it.</p>\n<p>Glitr is India's directory of BIS hallmark jewellers, and that mark is everything. It is earned. It is audited. Not every jeweller in this country carries it, and the ones who do have spent years building exactly the trust a buyer is looking for when she walks in to spend six months of savings on one piece.</p>\n<p>Your page is not yet in your words, with your photographs, your timings, your collections. Nobody can write {{shopName}} the way you can. Unclaimed pages stay exactly as we found them.</p>\n<p>{{signOff}}</p>\n<p style=\"color:#888;font-size:12px\">Tamyla Technology Ventures LLP, Olympia Cyberspace, Chennai 600032, India<br>You are receiving this because this address is published as the contact for {{shopName}}.</p>"
 }

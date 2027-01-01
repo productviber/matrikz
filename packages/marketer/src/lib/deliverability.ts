@@ -95,6 +95,8 @@ export interface InviteBrake {
   /** Invitations sent in the period, and how many of them went wrong. */
   sent: number;
   count: number;
+  /** Whether addresses known to exist may still be invited, because the trouble is with the others. */
+  confirmedMayGo: boolean;
 }
 
 const BRAKE_DAYS = 7;
@@ -110,34 +112,50 @@ const BRAKE_MIN_EMAILS = 10;
  *
  * No reports at all also stops them: with nothing coming back from the provider
  * the bounce rate reads zero whatever is happening.
+ *
+ * Bounces hold back only addresses nobody has confirmed. A mailbox its own server
+ * has vouched for is not what went wrong, and each one that arrives brings the
+ * rate down again. Should those start to bounce as well, the trouble is with us
+ * and not with the list, and everything waits.
  */
 export async function inviteBrake(env: Env, brand: string): Promise<InviteBrake | null> {
   const ts = now();
   const since = ts - BRAKE_DAYS * 86_400;
-  const week = await queryOne<{ sent: number; settled: number; arrived: number; refused: number; complained: number }>(
+  const week = await queryOne<{
+    sent: number; settled: number; arrived: number; refused: number; complained: number;
+    confirmedArrived: number; confirmedRefused: number;
+  }>(
     env.DB,
     `WITH invites AS (
        SELECT es.contact_email AS email, es.sent_at,
               COALESCE(es.delivered_at, es.opened_at, es.clicked_at, es.unsubscribe_clicked_at, es.replied_at) IS NOT NULL AS arrived,
-              es.bounced_at IS NOT NULL AS refused
+              es.bounced_at IS NOT NULL AS refused,
+              COALESCE(json_extract(c.metadata, '$.mailbox') = 'live', 0) AS confirmed
          FROM email_sends es JOIN email_sequences seq ON seq.id = es.sequence_id
+    LEFT JOIN brand_contacts c ON c.brand = seq.brand AND c.email = es.contact_email
         WHERE seq.brand = ? AND seq.trigger_event = '${LISTING_INVITE}' AND es.status = '${EMAIL_STATUS.SENT}' AND es.sent_at >= ?
      )
      SELECT COUNT(*) AS sent,
             COALESCE(SUM(sent_at < ?), 0) AS settled,
             COALESCE(SUM(arrived), 0) AS arrived,
             COALESCE(SUM(refused AND NOT arrived), 0) AS refused,
+            COALESCE(SUM(confirmed AND arrived), 0) AS confirmedArrived,
+            COALESCE(SUM(confirmed AND refused AND NOT arrived), 0) AS confirmedRefused,
             (SELECT COUNT(DISTINCT i.email) FROM invites i JOIN suppression_list s ON s.email = lower(i.email)
               WHERE s.reason = 'spam_complaint' AND s.created_at >= i.sent_at) AS complained
        FROM invites`,
     [brand, since, ts - 86_400],
   );
   if (!week) return null;
-  const { sent, settled, arrived, refused, complained } = week;
+  const { sent, settled, arrived, refused, complained, confirmedArrived, confirmedRefused } = week;
   const known = arrived + refused;
-  if (known === 0) return settled >= BRAKE_MIN_EMAILS ? { reason: 'no_reports', sent, count: settled } : null;
+  if (known === 0) return settled >= BRAKE_MIN_EMAILS ? { reason: 'no_reports', sent, count: settled, confirmedMayGo: false } : null;
   if (known < BRAKE_MIN_EMAILS) return null;
-  if (complained / known > COMPLIANCE.MAX_COMPLAINT_RATE) return { reason: 'complaints', sent, count: complained };
-  if (refused / known > COMPLIANCE.MAX_BOUNCE_RATE) return { reason: 'bounces', sent, count: refused };
+  if (complained / known > COMPLIANCE.MAX_COMPLAINT_RATE) return { reason: 'complaints', sent, count: complained, confirmedMayGo: false };
+  if (refused / known > COMPLIANCE.MAX_BOUNCE_RATE) {
+    // One can close its mailbox the week after it was checked. Two of a few is a pattern.
+    const oursToo = confirmedRefused >= 2 && confirmedRefused / (confirmedArrived + confirmedRefused) > COMPLIANCE.MAX_BOUNCE_RATE;
+    return { reason: 'bounces', sent, count: refused, confirmedMayGo: !oursToo };
+  }
   return null;
 }

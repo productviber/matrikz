@@ -114,14 +114,16 @@ For brands other than Visibility. `Authorization: Bearer <the brand's event key>
 | Event | Contact becomes | Queued emails cancelled |
 |---|---|---|
 | `outbound.prospect_discovered` | `prospect` (skipped for personal, known and do-not-contact addresses) | none |
-| `shop.listing_published` | `prospect` (skipped if the person is known or the listing is claimed) | none |
+| `shop.listing_published` | `prospect` (skipped if the person is known or the listing is claimed). `data.mailbox` can say what the address's own mail server answered: `live` goes out first, `dead` puts the address on the do-not-email list | none |
 | `lead.captured`, `user.signup` | `lead` | cold emails and listing invitations; a signup with a `listingUrl` also stops invitations to that listing's other addresses |
 | `trial.started` | `trial` | cold emails |
 | `user.converted` | `customer` | all of that brand's |
 | `user.churned` | `churned` | all of that brand's |
 | anything else | unchanged (`lead` if new) | none |
 
-The person is then enrolled in the brand's series for that event. When `enrolled` is 0, `reason` says why: `do_not_contact`, `personal_address`, `already_known`, `already_claimed`, `already_enrolled`, `brand_not_active` or `no_active_series`. Response: `{ "ok": true, "data": { "event", "status", "enrolled", "reason"? } }`.
+The person is then enrolled in the brand's series for that event. When `enrolled` is 0, `reason` says why: `do_not_contact`, `personal_address`, `already_known`, `already_claimed`, `bad_address`, `already_enrolled`, `brand_not_active` or `no_active_series`. Response: `{ "ok": true, "data": { "event", "status", "enrolled", "reason"?, "detail"? } }`.
+
+`bad_address` is for the first two events only, and no contact is saved: the address is misspelt, its mailbox or mail server does not exist, or someone else at that company asked us to stop. `detail` says which, in words. An address that can never be right also goes on the do-not-email list.
 
 ### Event Ingestion Response
 
@@ -587,6 +589,11 @@ List CRM contacts, filterable by status (`lead|trial|customer|churned`).
 
 ### `/api/admin/brands/*` 🔒 Admin
 Brands, their emails, series, contacts and event keys. Routes are listed at the top of `src/routes/admin/brands.ts`; the README explains how to add a brand.
+
+### `GET /api/admin/do-not-email?search=<text>&limit=<n>` 🔒 Admin
+The do-not-email list, shared by every brand: the latest entries, and how many there are of each kind.
+
+`POST /api/admin/do-not-email` with `{ "emails": "a@example.com, b@example.com", "why": "Closed down" }` adds addresses, taken from any text, and cancels what is waiting for them. `POST /api/admin/do-not-email/remove` with `{ "email" }` takes one off, but only if we added it ourselves: never someone who unsubscribed, complained or refused our mail.
 
 ### `GET /api/admin/notifications?page=<n>&limit=<n>` 🔒 Admin
 Notification log (Slack/Discord/email delivery history).

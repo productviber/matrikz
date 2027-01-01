@@ -57,13 +57,39 @@ describe('verifyEmailDomain()', () => {
   });
 
   it('returns invalid for missing Answer field', async () => {
-    fetchSpy.mockResolvedValue(new Response(JSON.stringify({}), {
+    // What the lookup service says about a domain without a mail server.
+    fetchSpy.mockResolvedValue(new Response(JSON.stringify({ Status: 0, Question: [{ name: 'empty-answer.example', type: 15 }] }), {
       status: 200, headers: { 'Content-Type': 'application/json' },
     }));
 
     const result = await verifyEmailDomain(kv, 'user@empty-answer.example');
     expect(result.valid).toBe(false);
     expect(result.reason).toBe('no_mx_records');
+  });
+
+  const answers = (body: unknown) => fetchSpy.mockResolvedValue(Response.json(body));
+  const isCached = async (domain: string) => (await kv.get(`${KV_PREFIX.OUTBOUND_DELIVERABILITY}mx:${domain}`)) !== null;
+
+  // 70 such domains were emailed, and 66 of them never took a single one.
+  it('returns invalid when the domain says it takes no mail at all', async () => {
+    answers({ Status: 0, Answer: [{ type: 15, data: '0 .' }] });
+    expect(await verifyEmailDomain(kv, 'user@no-thanks.example')).toEqual({ valid: false, reason: 'refuses_all_mail' });
+  });
+
+  it('returns invalid when there is no such domain', async () => {
+    answers({ Status: 3, Authority: [{ type: 6, data: 'a.gtld-servers.net.' }] });
+    expect(await verifyEmailDomain(kv, 'user@never-registered.example')).toEqual({ valid: false, reason: 'no_such_domain' });
+  });
+
+  // Half of the domains that failed this way on 2026-12-31 had taken delivery before.
+  it.each([
+    ['a name server that failed', { Status: 2, Comment: ['EDE(22): No Reachable Authority'] }],
+    ['a refusal to answer', { Status: 5 }],
+    ['something that is not an answer', { messageId: 'x' }],
+  ])('lets the email go, and asks again next time, after %s', async (_name, body) => {
+    answers(body);
+    expect(await verifyEmailDomain(kv, 'user@shaky.example')).toEqual({ valid: true, reason: 'dns_lookup_error' });
+    expect(await isCached('shaky.example')).toBe(false);
   });
 
   // ── Disposable domain blocking ────────────────────────────────────

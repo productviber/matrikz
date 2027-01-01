@@ -11,8 +11,20 @@
  *
  * --file takes the output of the validation pass: addresses that are unique,
  * well formed, not role accounts, and on a domain that has an MX record. Do not
- * point it at a raw export. Nothing here checks an address; that was done once,
- * deliberately, before any of this ran.
+ * point it at a raw export. The worker refuses a misspelt address or a domain
+ * without mail, but it cannot ask whether a mailbox exists.
+ *
+ * verify-addresses.mjs can, and writes verified.json next to the list. If that
+ * is there it is used (--checked names another): addresses that exist go first,
+ * ones that do not are reported, so the worker puts them on its do-not-email
+ * list, and full mailboxes are left for another day. The first 25 invitations
+ * went out without it and 6 bounced, which stopped the rest for a week. All of
+ * the next 25, checked first, arrived.
+ *
+ *   node scripts/glitr-push-contacts.mjs --file clean.json --apply --again
+ *
+ * hands over those already pushed as well, if they have been checked since. The
+ * worker queues nobody twice; it only learns what the check found.
  *
  * One email per address, not per shop. 441 of these addresses are on more than
  * one listing and one is on 48 of them, so a push per shop would mail a chain's
@@ -41,6 +53,7 @@ const flag = (name, fallback) => {
   return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : fallback;
 };
 const apply = args.includes('--apply');
+const again = args.includes('--again');
 const batchSize = Number(flag('batch', '200'));
 const file = flag('file');
 
@@ -58,6 +71,14 @@ const path = resolve(file);
 const rows = JSON.parse(readFileSync(path, 'utf8'));
 const donePath = join(dirname(path), 'pushed.json');
 const done = new Set(existsSync(donePath) ? JSON.parse(readFileSync(donePath, 'utf8')) : []);
+
+/** What each address's own mail server said: live, dead, full or unknown. */
+const checkedPath = resolve(flag('checked', join(dirname(path), 'verified.json')));
+if (flag('checked') && !existsSync(checkedPath)) {
+  console.error(`There is no ${checkedPath}. Run verify-addresses.mjs first, or run this without --checked.`);
+  process.exit(1);
+}
+const checked = existsSync(checkedPath) ? JSON.parse(readFileSync(checkedPath, 'utf8')) : {};
 
 // Copied from swarna-worker/src/pages.mjs, which generates the pages. Anything
 // else produces a link to nowhere: a naive slug misses the /hallmark-jewellers
@@ -129,11 +150,26 @@ for (const row of rows) {
   else byEmail.set(email, { ...row, email, otherListings: Number(row.otherListings ?? 0) });
 }
 
-const queue = [...byEmail.values()].filter((r) => !done.has(r.email));
+const mailbox = (row) => checked[row.email] ?? 'unknown';
+const isSettled = (row) => mailbox(row) === 'live' || mailbox(row) === 'dead';
+// Dead ones first: they take no place in the queue, and the sooner they are listed the better.
+const TURN = { dead: 0, live: 1, unknown: 2 };
+const all = [...byEmail.values()];
+const full = all.filter((r) => !done.has(r.email) && mailbox(r) === 'full');
+const queue = all
+  .filter((r) => (done.has(r.email) ? again && isSettled(r) : mailbox(r) !== 'full'))
+  .sort((a, b) => TURN[mailbox(a)] - TURN[mailbox(b)]);
 const batch = queue.slice(0, batchSize);
+const countOf = (list, verdict) => list.filter((r) => mailbox(r) === verdict).length;
 
 console.log(`${rows.length} rows, ${byEmail.size} addresses, ${done.size} pushed before.`);
 console.log(`${queue.length} left; this run takes ${batch.length}.`);
+if (Object.keys(checked).length > 0) {
+  console.log(`Of this run, ${countOf(batch, 'live')} are known to exist, ${countOf(batch, 'dead')} do not and will be listed, ${countOf(batch, 'unknown')} are not known.`);
+  if (full.length > 0) console.log(`${full.length} more have a full mailbox and are left for another day.`);
+} else {
+  console.log('None of them has been checked with its mail server. Run verify-addresses.mjs first if you can: far fewer will bounce.');
+}
 if (!apply) {
   console.log('\nDry run. Add --apply to push. First three:');
   for (const r of batch.slice(0, 3)) {
@@ -152,6 +188,8 @@ let pushed = 0;
 let stopped = '';
 /** Taken by the worker, which chose not to email them: unsubscribed, already claimed, already queued. */
 const skipped = {};
+/** Refused because the address cannot be right, with the worker's own words for each. */
+const refused = [];
 const failures = [];
 
 // A site that has started refusing us says nothing about the next 8,000 shops,
@@ -162,7 +200,8 @@ let unreachable = 0;
 
 for (const row of batch) {
   const url = listingUrl(row);
-  const seen = await checkPage(url);
+  // Nobody will be sent to this page, so there is no need to ask for it.
+  const seen = mailbox(row) === 'dead' ? { state: 'live' } : await checkPage(url);
   if (seen.state === 'missing') {
     unknownRun = 0;
     failures.push({ email: row.email, status: 'no page', body: `${seen.why} ${url}` });
@@ -196,6 +235,7 @@ for (const row of batch) {
       state: row.st,
       listingUrl: url,
       otherListings: row.otherListings,
+      ...(isSettled(row) ? { mailbox: mailbox(row) } : {}),
     },
   };
   try {
@@ -218,12 +258,13 @@ for (const row of batch) {
     }
     // An OK can still mean nobody will be emailed. While the brand or its series is off that is true of every
     // address, so stop: recording them as pushed would leave those shops out for good once it is switched on.
-    const { reason } = JSON.parse(text).data ?? {};
+    const { reason, detail } = JSON.parse(text).data ?? {};
     if (reason === 'brand_not_active' || reason === 'no_active_series') {
       stopped = reason === 'brand_not_active' ? 'the Glitr brand is not active' : `no series for ${EVENT} is switched on`;
       break;
     }
-    if (reason) skipped[reason] = (skipped[reason] ?? 0) + 1;
+    if (reason === 'bad_address') refused.push({ email: row.email, detail });
+    else if (reason) skipped[reason] = (skipped[reason] ?? 0) + 1;
     done.add(row.email);
     pushed++;
     if (pushed % 25 === 0) {
@@ -244,7 +285,13 @@ if (failures.length) {
   console.log('Failures are not recorded as pushed, so the next run retries them.');
   if (unreachable) console.log(`The ${unreachable} unchecked say nothing about those shops: ${SITE} would not answer. Run again when it is quiet.`);
 }
-for (const [reason, count] of Object.entries(skipped)) console.log(`${count} of those will not be emailed: ${reason}.`);
+for (const [reason, count] of Object.entries(skipped)) {
+  console.log(reason === 'already_enrolled' ? `${count} of those were queued or emailed before.` : `${count} of those will not be emailed: ${reason}.`);
+}
+if (refused.length) {
+  console.log(`${refused.length} of those will not be emailed: the address is wrong. First ten:`);
+  for (const { email, detail } of refused.slice(0, 10)) console.log(`  ${email}  ${detail ?? ''}`);
+}
 console.log(`${queue.length - pushed} addresses still to go.`);
 if (stopped) {
   const hint = stopped.includes('stopped answering')

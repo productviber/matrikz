@@ -40,7 +40,7 @@ A brand is something this worker promotes by email. Visibility is one; others ar
 
 | Each brand has its own | All brands share |
 |---|---|
-| sender, reply-to, links and sign-off | the do-not-contact list: one unsubscribe covers every brand |
+| sender, reply-to, links and sign-off | the do-not-email list: one unsubscribe covers every brand |
 | emails, which can be edited, and series | the brake that stops cold emails when bounces or complaints rise |
 | contacts and where they stand | the minimum gap between cold emails to one company |
 | event key | the unsubscribe page |
@@ -60,7 +60,15 @@ The same steps through the API (`Authorization: Bearer <ADMIN_TOKEN>`):
 
 Emails can use `{{firstName}}` or any other field from the event, `{{firstName|there}}` for text to use when there is no value, and `{{brandName}}`, `{{signOff}}`, `{{homeUrl}}`, `{{appUrl}}`, `{{pricingUrl}}`, `{{email}}`. An email with a gap is cancelled, not sent. An unsubscribe footer is added unless the email has its own `{{unsubscribe}}`.
 
-**Results** (`GET /api/admin/brands/:slug/results?days=90`) counts people emailed, what happened to each email, and who signed up or bought afterwards, including others at a company that was emailed. A click on Unsubscribe is not counted as a click. An email counts as arrived or refused only when Brevo has said so; one with no report is left out of percentages, not counted as unopened. Brevo's webhook records this as it happens. For older emails, "Load past results" on the page reads Brevo's own log through `POST /api/admin/emails/history` (send back the `cursor` until it is `null`; repeating it is safe, and it sends nothing and changes no contacts). Replies are counted only if Brevo is set up to receive them.
+**Results** (`GET /api/admin/brands/:slug/results?days=90`) counts people emailed, what happened to each email, and who signed up or bought afterwards, including others at a company that was emailed. A click on Unsubscribe is not counted as a click. An email counts as arrived or refused only when Brevo has said so; one with no report is left out of percentages, not counted as unopened. Brevo's webhook records this as it happens. For older emails, "Load past results" on the page reads Brevo's own log through `POST /api/admin/emails/history` (send back the `cursor` until it is `null`; repeating it is safe, and it sends nothing and changes no contacts). Replies are counted only if Brevo is set up to receive them. For brands other than Visibility it also lists who replied, clicked or opened, so that someone can write to them.
+
+**Invitations** (`shop.listing_published`) go to people who asked for nothing, so they are sent with more care than other emails. They leave between 10:00 and 18:00 India time, spread over the day, up to the brand's daily limit (50 if it has none), and to one address at a company every three days. Addresses known to exist go first, and one in five goes to an address nobody has confirmed. When more than 5% bounce within seven days, only the confirmed ones still go.
+
+An address is confirmed by asking its own mail server. The worker cannot do that, so run `scripts/verify-addresses.mjs` on a network that allows outgoing mail (many home connections do not; a phone's hotspot has worked), and then `scripts/glitr-push-contacts.mjs`, which reads what it found. Before any cold email or invitation the worker itself checks for misspelt addresses and domains that take no mail.
+
+**An email that cannot be sent waits.** A fault on our side is tried again within minutes, and for most of a day. When Brevo takes none of a brand's mail (the key is wrong or missing, the credits are used up, the account is suspended), nothing is marked as failed: the queue stays as it is, Results says what is wrong, and one run every half hour tries again. When Brevo breaks down halfway the email may have left, so it waits an hour for a report and is then tried once more. Only an address that Brevo itself refuses fails at once.
+
+**The do-not-email list** is on the same page. People who unsubscribe, report spam or whose mail server refuses us are added by themselves, and so are addresses that can never be right. Adding someone by hand also cancels what is waiting for them. Only what we added ourselves can be taken off again.
 
 The Copilot in visibility-analytics hears of new results as they happen. "Copy past results to the Copilot", at the end of the Visibility brand's Results, gives it the earlier ones through `POST /api/admin/emails/history/copy` (the same `cursor` rule; repeating it is safe, and it sends nothing and changes no contacts). Release visibility-analytics first: an older version refuses them.
 

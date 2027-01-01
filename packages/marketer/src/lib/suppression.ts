@@ -9,6 +9,7 @@
  */
 
 import type { Env } from '../types';
+import { EMAIL_STATUS } from '../constants';
 import { queryOne, execute } from './db';
 
 export type SuppressionReason = 'hard_bounce' | 'spam_complaint' | 'unsubscribed' | 'manual';
@@ -70,9 +71,19 @@ export async function domainHasOptedOut(db: Env['DB'], domain: string): Promise<
   return !!row;
 }
 
+/** What a person told us themselves, and which earlier entries it replaces. */
+const REPLACES: Partial<Record<SuppressionReason, SuppressionReason[]>> = {
+  unsubscribed: ['manual', 'hard_bounce'],
+  spam_complaint: ['manual', 'hard_bounce', 'unsubscribed'],
+};
+
 /**
  * Add an email to the permanent suppression list.
  * Idempotent — silently ignores duplicates via INSERT OR IGNORE.
+ *
+ * Someone's own word replaces a note of ours. Kept as our note, an address we
+ * listed first could be taken off the list by hand after its owner had
+ * unsubscribed, and a complaint about it would never reach the brake.
  */
 export async function addSuppression(
   db: Env['DB'],
@@ -93,7 +104,43 @@ export async function addSuppression(
         metadata ? JSON.stringify(metadata) : null,
       ],
     );
+    const weaker = REPLACES[reason];
+    if (weaker) {
+      await execute(
+        db,
+        `UPDATE suppression_list SET reason = ?, source = ?, metadata = ?, created_at = unixepoch()
+          WHERE email = ? AND reason IN (${weaker.map((name) => `'${name}'`).join(', ')})`,
+        [reason, source, metadata ? JSON.stringify(metadata) : null, email.trim().toLowerCase()],
+      );
+    }
   } catch (err) {
     console.warn(`[Suppression] Failed to add ${email}: ${err instanceof Error ? err.message : err}`);
   }
+}
+
+/**
+ * Put addresses on the list ourselves, and cancel whatever is waiting for them.
+ *
+ * One already on it keeps the entry it has. `why` is for whoever reads the list
+ * or the queue later, and `via` says which part of the system decided.
+ */
+export async function blockAddresses(
+  db: Env['DB'],
+  emails: string[],
+  { via, why }: { via: string; why: string },
+): Promise<{ added: number; cancelled: number }> {
+  const list = JSON.stringify([...new Set(emails.map((email) => email.trim().toLowerCase()))]);
+  const listed = await execute(
+    db,
+    `INSERT OR IGNORE INTO suppression_list (email, reason, source, metadata)
+     SELECT value, 'manual', 'admin', ? FROM json_each(?)`,
+    [JSON.stringify({ via, why }), list],
+  );
+  const stopped = await execute(
+    db,
+    `UPDATE email_sends SET status = '${EMAIL_STATUS.CANCELLED}', error = ?
+      WHERE status = '${EMAIL_STATUS.SCHEDULED}' AND lower(contact_email) IN (SELECT value FROM json_each(?))`,
+    [why || 'suppressed', list],
+  );
+  return { added: listed.meta?.changes ?? 0, cancelled: stopped.meta?.changes ?? 0 };
 }

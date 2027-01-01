@@ -417,6 +417,8 @@ export const KV_PREFIX = {
    * "copied-at": when their results were last copied to the Copilot.
    */
   EMAIL_HISTORY: 'email-history:',
+  /** The last time the provider took none of a brand's mail, by brand. */
+  EMAIL_TROUBLE: 'email-trouble:',
   USER_CONVERSION: 'user-conversion:',
   DAILY_CONVERSIONS: 'daily-conversions:',
   DAILY_REVENUE: 'daily-revenue:',

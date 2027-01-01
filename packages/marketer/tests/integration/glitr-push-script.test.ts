@@ -1,5 +1,5 @@
 /** scripts/glitr-push-contacts.mjs, run for real against a stand-in site and worker. */
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFile } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -18,11 +18,13 @@ let server: Server;
 let base: string;
 let dir: string;
 let events: any[];
-let answer: Record<string, unknown>;
+let answer: Record<string, unknown> | ((event: any) => Record<string, unknown>);
 let pageStatus: (url: string) => number;
+let pagesAsked: string[];
 
 beforeEach(async () => {
   events = [];
+  pagesAsked = [];
   answer = { status: 'prospect', enrolled: 1 };
   pageStatus = (url) => (url.includes('bis-2') ? 404 : 200);
   dir = mkdtempSync(join(tmpdir(), 'glitr-push-'));
@@ -31,9 +33,9 @@ beforeEach(async () => {
     let body = '';
     req.on('data', (chunk) => { body += chunk; });
     req.on('end', () => {
-      if (req.method === 'GET') { res.statusCode = pageStatus(req.url!); res.end(); return; }
+      if (req.method === 'GET') { pagesAsked.push(req.url!); res.statusCode = pageStatus(req.url!); res.end(); return; }
       events.push(JSON.parse(body));
-      res.end(JSON.stringify({ ok: true, data: answer }));
+      res.end(JSON.stringify({ ok: true, data: typeof answer === 'function' ? answer(events.at(-1)) : answer }));
     });
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
@@ -108,4 +110,49 @@ it('retries a wobble and pushes the shop anyway', async () => {
   expect(hits).toBeGreaterThan(2);
   expect(events.map((e) => e.data.email)).toContain('a@example.com');
   expect(res.out).not.toContain('could not be checked');
+});
+
+describe('after the mailboxes have been checked', () => {
+  const checked = (verdicts: Record<string, string>, name = 'verified.json') =>
+    writeFileSync(join(dir, name), JSON.stringify(Object.fromEntries(Object.entries(verdicts).map(([who, verdict]) => [`${who}@example.com`, verdict]))));
+  const pushed = () => events.map((e) => [e.data.email[0], e.data.mailbox]);
+  beforeEach(() => { pageStatus = () => 200; });
+
+  it('reports the dead, puts those known to exist before the rest, and leaves the full for later', async () => {
+    writeFileSync(join(dir, 'clean.json'), JSON.stringify([...ROWS, { ...ROWS[0], id: '4', email: 'd@example.com' }]));
+    checked({ a: 'unknown', b: 'full', c: 'live', d: 'dead' });
+    answer = ({ data }) => (data.mailbox === 'dead' ? { status: null, enrolled: 0, reason: 'bad_address', detail: 'no such mailbox' } : { status: 'prospect', enrolled: 1 });
+    const { code, out } = await run();
+    expect(code, out).toBe(0);
+    expect(pushed()).toEqual([['d', 'dead'], ['c', 'live'], ['a', undefined]]);
+    expect(out).toContain('Of this run, 1 are known to exist, 1 do not and will be listed, 1 are not known.');
+    expect(out).toContain('1 more have a full mailbox');
+    expect(out).toContain('d@example.com  no such mailbox');
+    expect(record().sort()).toEqual(['a@example.com', 'c@example.com', 'd@example.com']);
+    // Nobody will be sent to that page.
+    expect(pagesAsked.some((url) => url.includes('bis-4'))).toBe(false);
+  });
+
+  it('hands over again only those pushed before that have an answer now', async () => {
+    await run();
+    events = [];
+    checked({ a: 'live', b: 'unknown' });
+    expect((await run()).out).toContain('0 left');
+    answer = { status: 'prospect', enrolled: 0, reason: 'already_enrolled' };
+    const { out } = await run('--again');
+    expect(pushed()).toEqual([['a', 'live']]);
+    expect(out).toContain('1 of those were queued or emailed before.');
+  });
+
+  it('says when nothing has been checked, and stops at results that are not there', async () => {
+    expect((await run()).out).toContain('Run verify-addresses.mjs first');
+    const missing = await run('--checked', join(dir, 'other.json'));
+    expect(missing.code).toBe(1);
+    expect(missing.out).toContain('There is no');
+    checked({ a: 'dead' }, 'other.json');
+    writeFileSync(join(dir, 'pushed.json'), '[]');
+    events = [];
+    await run('--checked', join(dir, 'other.json'), '--batch', '1');
+    expect(pushed()).toEqual([['a', 'dead']]);
+  });
 });

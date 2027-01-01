@@ -1,6 +1,6 @@
 /**
  * Whether a brand's emails are working: who was emailed, what happened to each
- * email, and who signed up or bought afterwards.
+ * email, who signed up or bought afterwards, and who is worth writing to.
  *
  *   GET /api/admin/brands/:slug/results?days=90    leave days out for all time
  */
@@ -11,10 +11,14 @@ import { LISTING_INVITE } from '../../lib/brand-contacts';
 import { isDefaultBrand, type BrandRow } from '../../lib/brands';
 import { now, query, queryOne } from '../../lib/db';
 import { inviteBrake } from '../../lib/deliverability';
+import { INVITES_WITHOUT_LIMIT, INVITE_HOURS } from '../../lib/email/invitations';
+import { lastTrouble } from '../../lib/email/provider-trouble';
 import { ok } from '../../lib/response';
-import { parsePositiveIntParam } from './admin-lib';
+import { parsePositiveIntParam, safeJsonParse } from './admin-lib';
 
 const MAX_DAYS = 3650;
+/** As many as someone would write to by hand. */
+const MOST_REACTED = 50;
 
 /**
  * The brand's emails that left in the period, one row each. A later open or
@@ -37,6 +41,74 @@ const MAIL = `
 const COUNTS = ['sent', 'arrived', 'refused', 'opened', 'clicked', 'replied'] as const;
 type Counts = Record<(typeof COUNTS)[number], number>;
 
+/** Listing invitations still to go, how many are for addresses known to exist, and how fast they leave. */
+async function invitesWaiting(env: Env, row: BrandRow) {
+  const waiting = await queryOne<{ count: number; confirmed: number }>(
+    env.DB,
+    `SELECT COUNT(*) AS count, COALESCE(SUM(json_extract(c.metadata, '$.mailbox') = 'live'), 0) AS confirmed
+       FROM email_sends es
+       JOIN email_sequences seq ON seq.id = es.sequence_id
+       LEFT JOIN brand_contacts c ON c.brand = seq.brand AND c.email = es.contact_email
+      WHERE seq.brand = ? AND seq.trigger_event = '${LISTING_INVITE}' AND es.status = '${EMAIL_STATUS.SCHEDULED}'`,
+    [row.slug],
+  );
+  if (!waiting?.count) return null;
+  const { place, from, to } = INVITE_HOURS;
+  return { ...waiting, perDay: row.daily_send_limit || INVITES_WITHOUT_LIMIT, hours: { place, from, to } };
+}
+
+/** Why the provider takes none of this brand's mail. Null once an email has gone out again. */
+async function providerTrouble(env: Env, brand: string) {
+  const trouble = await lastTrouble(env, brand);
+  if (!trouble) return null;
+  const isOver = await queryOne(
+    env.DB,
+    `SELECT es.id FROM email_sends es JOIN email_sequences seq ON seq.id = es.sequence_id
+      WHERE seq.brand = ? AND es.status = '${EMAIL_STATUS.SENT}' AND es.sent_at >= ? LIMIT 1`,
+    [brand, trouble.at],
+  );
+  return isOver ? null : trouble;
+}
+
+/** The first of these details that the brand gave us, since each brand names them its own way. */
+const detail = (known: Record<string, unknown>, names: string[]): string | null =>
+  names.map((name) => known[name]).find((value): value is string => typeof value === 'string' && value.trim() !== '') ?? null;
+
+/**
+ * Who replied, clicked or opened, the most interested first. Counts alone do not
+ * say whom to write to. Those who asked not to be emailed are left out.
+ */
+async function whoReacted(env: Env, scope: unknown[]) {
+  const people = await query<{
+    email: string; repliedAt: number | null; clickedAt: number | null; openedAt: number | null; status: string | null; metadata: string | null;
+  }>(
+    env.DB,
+    `SELECT es.contact_email AS email, MAX(es.replied_at) AS repliedAt, MAX(es.clicked_at) AS clickedAt, MAX(es.opened_at) AS openedAt,
+            c.status, c.metadata
+       FROM email_sends es
+       JOIN email_sequences seq ON seq.id = es.sequence_id
+       LEFT JOIN brand_contacts c ON c.brand = seq.brand AND c.email = es.contact_email
+      WHERE seq.brand = ? AND es.status = '${EMAIL_STATUS.SENT}' AND es.sent_at >= ?
+        AND COALESCE(es.replied_at, es.clicked_at, es.opened_at) IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM suppression_list s WHERE s.email = es.contact_email)
+      GROUP BY es.contact_email
+      ORDER BY MAX(es.replied_at) IS NULL, MAX(es.clicked_at) IS NULL, MAX(COALESCE(es.replied_at, es.clicked_at, es.opened_at)) DESC
+      LIMIT ${MOST_REACTED}`,
+    scope,
+  );
+  return people.map(({ metadata, ...person }) => {
+    const known = safeJsonParse<Record<string, unknown>>(metadata, {});
+    const page = detail(known, ['listingUrl', 'website', 'url']);
+    return {
+      ...person,
+      name: detail(known, ['shopName', 'companyName', 'company', 'name', 'firstName']),
+      place: detail(known, ['city', 'state', 'country']),
+      // It becomes a link, and it came from outside.
+      page: page && /^https?:\/\//i.test(page) ? page : null,
+    };
+  });
+}
+
 const sum = (rows: Counts[]): Counts =>
   Object.fromEntries(COUNTS.map((name) => [name, rows.reduce((total, row) => total + row[name], 0)])) as Counts;
 
@@ -45,7 +117,7 @@ export async function brandResults(request: Request, env: Env, row: BrandRow): P
   const scope = [row.slug, days > 0 ? now() - days * 86_400 : 0];
   const isVisibility = isDefaultBrand(row.slug);
 
-  const [emails, people, joined, colleagues, optedOut, unreported, replies, historyLoaded, invitesHeld, copiedAt] = await Promise.all([
+  const [emails, people, joined, colleagues, optedOut, unreported, replies, historyLoaded, invitesHeld, waiting, reacted, trouble, copiedAt] = await Promise.all([
     query<Counts & { series: number; seriesName: string; event: string; key: string }>(
       env.DB,
       `${MAIL}
@@ -119,6 +191,10 @@ export async function brandResults(request: Request, env: Env, row: BrandRow): P
     ),
     env.KV_MARKETING.get(`${KV_PREFIX.EMAIL_HISTORY}loaded-at`),
     isVisibility ? null : inviteBrake(env, row.slug),
+    isVisibility ? null : invitesWaiting(env, row),
+    // The Copilot already follows up the people Visibility writes to.
+    isVisibility ? null : whoReacted(env, scope),
+    providerTrouble(env, row.slug),
     env.KV_MARKETING.get(`${KV_PREFIX.EMAIL_HISTORY}copied-at`),
   ]);
 
@@ -133,8 +209,14 @@ export async function brandResults(request: Request, env: Env, row: BrandRow): P
     /** Replies are only counted once Brevo is set up to receive them. */
     repliesCounted: Boolean(replies?.any),
     historyLoaded: Boolean(historyLoaded),
+    /** What stops every email of this brand, or null. */
+    trouble,
     /** Why this brand's listing invitations are waiting, or null. */
     invitesHeld,
+    /** How many are still to go, or null when there are none. */
+    invitesWaiting: waiting,
+    /** Whom to write to. Null for Visibility, whose Copilot does that. */
+    reacted,
     /** When past results were copied to the Copilot. Left out for brands it does not cover. */
     ...(isVisibility ? { copiedAt } : {}),
     totals: sum(emails),

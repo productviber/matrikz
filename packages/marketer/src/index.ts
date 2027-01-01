@@ -37,6 +37,7 @@
  *   GET  /api/admin/emails/sequences    — Admin: list email sequences
  *   GET  /api/admin/emails/sends        — Admin: list email send history
  *   POST /api/admin/emails/process      — Admin: trigger email processing
+ *   GET  /api/admin/do-not-email        — Admin: the do-not-email list, also POST to add and POST …/remove
  *   GET  /api/admin/contacts            — Admin: list CRM contacts
  *   GET  /api/admin/notifications       — Admin: notification log
  *   GET  /api/admin/shares              — Admin: list share leads
@@ -182,6 +183,7 @@ import {
   handleGovernanceExecutionSlo,
   handleBrandsAdmin,
   handleBrandsScreen,
+  handleDoNotEmail,
 } from './routes/admin';
 import { handleBrandEvent } from './events/brand-events';
 import { handleGdprExport, handleGdprDelete, handleUnsubscribe, handleUnsubscribeHostLanding, handleUnsubscribePage } from './routes/gdpr';
@@ -491,6 +493,9 @@ export default {
       }
       if (method === 'POST' && path === '/api/admin/emails/history/copy') {
         return handleCopyEmailHistory(request, env);
+      }
+      if (path === '/api/admin/do-not-email' || path === '/api/admin/do-not-email/remove') {
+        return handleDoNotEmail(request, env);
       }
       // A page to open in a browser. It holds no data and asks for the admin key itself.
       if (method === 'GET' && path === '/admin/brands') {

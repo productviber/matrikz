@@ -16,3 +16,4 @@ export * from './admin/agentic';
 export * from './admin/governance';
 export { handleBrandsAdmin } from './admin/brands';
 export { handleBrandsScreen } from './admin/brands-screen';
+export { handleDoNotEmail } from './admin/do-not-email';
